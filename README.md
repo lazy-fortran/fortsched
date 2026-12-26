@@ -18,7 +18,7 @@ the common design.
 | `fx_cache`, `fx_cache_fs`, `fx_cache_key` | Content-addressed artifact store |
 | `fx_action_cache` | Action-level caching keyed by inputs and tool identity |
 | `fx_action_result_record`, `fx_action_result_store` | Action result records and storage |
-| `fx_immutable_*` | Immutable artifact storage, manifests, leases, and collection |
+| `fx_immutable_*`, `fx_store_*` | Immutable artifact storage, manifests, leases, and eviction by size |
 | `fx_dag` | Directed acyclic graph with topological sort and reverse-dependency closure |
 | `fx_lsp` | Language Server Protocol framing and message handling |
 | `fx_proc` | Process execution |
@@ -47,12 +47,11 @@ fx = { git = "https://github.com/lazy-fortran/fx.git" }
 
 `fx-mcp-server` exposes fx functionality over JSON-RPC on stdio.
 
-## Collection safety
+## Size limit of the store
 
-Bounded immutable collection and size eviction refuse deletion on BeeGFS while
-ownership snapshots rely on host-local locks. Inventory-only collection remains
-available. These APIs return an unsupported status; automatic size eviction skips
-these stores. Cross-host ownership serialization is required before enabling it.
+Eviction needs locks that hold on all computers that use the store. On BeeGFS
+they hold on one computer only, so there eviction removes nothing and returns
+an unsupported status.
 
 ## License
 

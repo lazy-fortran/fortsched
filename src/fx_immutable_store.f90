@@ -1,11 +1,11 @@
 module fx_immutable_store
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_long_long, c_size_t, &
-        c_null_char
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_status, only: status_t
     use fortstd_system, only: file_t, file_info_t, file_close, file_open, &
         name_resolve, system_process_id, OPEN_READ
     use fx_store_files, only: store_durable, store_folder
+    use fx_store_leases, only: lease_end, lease_roots, lease_roots_end, lease_take, &
+        lease_take_graph
     use fx_store_objects, only: file_hash, object_check, object_folder, object_info, &
         object_path, object_put_file, object_renew, object_restore, restore_begin, restore_end
     use fx_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_IO_ERROR, &
@@ -39,21 +39,6 @@ module fx_immutable_store
         integer, allocatable :: blob_slots(:)
     end type immutable_lease_t
 
-
-    interface
-        integer(c_int) function c_lease_update(root, operation, owner, start, &
-                reason, token, kind, object_id, roots, out_token, &
-                out_capacity, epoch) bind(C, name='fx_immutable_lease_update')
-            import :: c_char, c_int, c_long_long, c_size_t
-            character(kind=c_char), intent(in) :: root(*), owner(*), start(*)
-            integer(c_int), value :: operation
-            character(kind=c_char), intent(in) :: reason(*), token(*)
-            character(kind=c_char), intent(in) :: kind(*), object_id(*), roots(*)
-            character(kind=c_char), intent(out) :: out_token(*)
-            integer(c_size_t), value :: out_capacity
-            integer(c_long_long), intent(out) :: epoch
-        end function c_lease_update
-    end interface
 
     public :: immutable_store_init, immutable_store_blob_path
     public :: immutable_store_tree_path, immutable_store_put_blob
@@ -255,16 +240,13 @@ contains
         character(len=*), intent(in) :: owner, owner_start, reason, kinds(:), ids(:)
         integer, intent(out) :: ierr
         integer(int64), intent(out), optional :: epoch
-        integer(c_long_long) :: current_epoch
-        character(kind=c_char) :: ignored(256)
-        character(len=:), allocatable :: roots
+        integer(int64) :: current
 
-        current_epoch = 0_c_long_long
-        call build_root_rows(kinds, ids, roots, ierr)
-        if (ierr /= IMMUTABLE_OK) return
-        call lease_update(store, 1, owner, owner_start, reason, '', '', '', &
-            roots, ignored, current_epoch, ierr)
-        if (present(epoch)) epoch = int(current_epoch, int64)
+        current = 0
+        ierr = IMMUTABLE_INVALID
+        if (store%initialized) call lease_roots(store%root_dir, trim(owner), &
+            trim(owner_start), trim(reason), kinds, ids, ierr, current)
+        if (present(epoch)) epoch = current
     end subroutine immutable_store_root_set
 
     subroutine immutable_store_reason_release(store, owner, owner_start, reason, &
@@ -274,14 +256,13 @@ contains
         character(len=*), intent(in) :: owner, owner_start, reason
         integer, intent(out) :: ierr
         integer(int64), intent(out), optional :: epoch
-        integer(c_long_long) :: current_epoch
-        character(kind=c_char) :: ignored(1)
+        integer(int64) :: current
 
-        current_epoch = 0_c_long_long
-        call lease_update(store, 2, owner, owner_start, reason, '', '', '', '', &
-            ignored, current_epoch, ierr)
-        if (ierr == IMMUTABLE_MISSING) ierr = IMMUTABLE_OK
-        if (present(epoch)) epoch = int(current_epoch, int64)
+        current = 0
+        ierr = IMMUTABLE_INVALID
+        if (store%initialized) call lease_roots_end(store%root_dir, trim(owner), &
+            trim(owner_start), trim(reason), ierr, current)
+        if (present(epoch)) epoch = current
     end subroutine immutable_store_reason_release
 
     subroutine immutable_store_read_lease_acquire(store, owner, owner_start, &
@@ -293,9 +274,34 @@ contains
         integer, intent(out) :: ierr
         integer(int64), intent(out), optional :: epoch
 
-        call acquire_lease(store, 3, owner, owner_start, reason, kind, object_id, &
-            lease, ierr, epoch)
+        call take(store, 'L', owner, owner_start, reason, [kind], [object_id], lease, ierr, epoch)
     end subroutine immutable_store_read_lease_acquire
+
+    subroutine take(store, letter, owner, owner_start, reason, kinds, ids, lease, ierr, epoch)
+        type(immutable_store_t), intent(in) :: store
+        character(len=*), intent(in) :: letter, owner, owner_start, reason, kinds(:), ids(:)
+        type(immutable_lease_t), intent(out) :: lease
+        integer, intent(out) :: ierr
+        integer(int64), intent(out), optional :: epoch
+        integer(int64) :: current
+
+        current = 0
+        ierr = IMMUTABLE_INVALID
+        if (store%initialized) call lease_take(store%root_dir, letter, trim(owner), &
+            trim(owner_start), trim(reason), kinds, ids, lease%token, ierr, current)
+        call begin_lease(lease, owner, owner_start, ierr)
+        if (present(epoch)) epoch = current
+    end subroutine take
+
+    subroutine begin_lease(lease, owner, owner_start, ierr)
+        type(immutable_lease_t), intent(inout) :: lease
+        character(len=*), intent(in) :: owner, owner_start
+        integer, intent(in) :: ierr
+
+        lease%active = ierr == IMMUTABLE_OK
+        lease%owner = trim(owner)
+        lease%owner_start = trim(owner_start)
+    end subroutine begin_lease
 
     subroutine immutable_store_graph_read_lease_acquire(store, owner, &
             owner_start, reason, lease, ierr, epoch)
@@ -305,9 +311,14 @@ contains
         type(immutable_lease_t), intent(out) :: lease
         integer, intent(out) :: ierr
         integer(int64), intent(out), optional :: epoch
+        integer(int64) :: current
 
-        call acquire_lease(store, 7, owner, owner_start, reason, '', '', &
-            lease, ierr, epoch)
+        current = 0
+        ierr = IMMUTABLE_INVALID
+        if (store%initialized) call lease_take_graph(store%root_dir, trim(owner), &
+            trim(owner_start), trim(reason), lease%token, ierr, current)
+        call begin_lease(lease, owner, owner_start, ierr)
+        if (present(epoch)) epoch = current
     end subroutine immutable_store_graph_read_lease_acquire
 
     subroutine immutable_store_publication_lease_acquire(store, owner, &
@@ -319,27 +330,13 @@ contains
         type(immutable_lease_t), intent(out) :: lease
         integer, intent(out) :: ierr
         integer(int64), intent(out), optional :: epoch
-        character(kind=c_char) :: ignored(256)
-        integer(c_long_long) :: current_epoch
-        character(len=:), allocatable :: roots
 
-        lease%active = .false.
-        current_epoch = 0_c_long_long
-        call build_root_rows(kinds, ids, roots, ierr)
+        call take(store, 'P', owner, owner_start, reason, kinds, ids, lease, ierr, epoch)
         if (ierr /= IMMUTABLE_OK) return
-        call lease_update(store, 5, owner, owner_start, reason, '', '', '', &
-            roots, ignored, current_epoch, ierr)
-        if (ierr == IMMUTABLE_OK) then
-            lease%owner = trim(owner)
-            lease%owner_start = trim(owner_start)
-            lease%token = from_c_text(ignored)
-            lease%store_root = store%root_dir
-            lease%protected_kinds = kinds
-            lease%protected_ids = ids
-            call index_lease_blobs(lease)
-            lease%active = .true.
-        end if
-        if (present(epoch)) epoch = int(current_epoch, int64)
+        lease%store_root = store%root_dir
+        lease%protected_kinds = kinds
+        lease%protected_ids = ids
+        call index_lease_blobs(lease)
     end subroutine immutable_store_publication_lease_acquire
 
     subroutine immutable_store_publication_commit(store, lease, reason, kinds, &
@@ -350,21 +347,14 @@ contains
         character(len=*), intent(in) :: reason, kinds(:), ids(:)
         integer, intent(out) :: ierr
         integer(int64), intent(out), optional :: epoch
-        integer(c_long_long) :: current_epoch
-        character(kind=c_char) :: ignored(1)
-        character(len=:), allocatable :: roots
+        integer(int64) :: current
 
+        current = 0
         ierr = IMMUTABLE_INVALID
-        if (.not. lease%active) return
-        call build_root_rows(kinds, ids, roots, ierr)
-        if (ierr /= IMMUTABLE_OK) return
-        call lease_update(store, 6, lease%owner, lease%owner_start, reason, &
-            lease%token, '', '', roots, ignored, current_epoch, ierr)
-        if (ierr == IMMUTABLE_OK) then
-            lease%active = .false.
-            call clear_lease_scope(lease)
-        end if
-        if (present(epoch)) epoch = int(current_epoch, int64)
+        if (store%initialized .and. lease%active) call lease_roots(store%root_dir, &
+            lease%owner, lease%owner_start, trim(reason), kinds, ids, ierr, current, lease%token)
+        if (ierr == IMMUTABLE_OK) call clear_lease_scope(lease)
+        if (present(epoch)) epoch = current
     end subroutine immutable_store_publication_commit
 
     subroutine immutable_store_lease_release(store, lease, ierr, epoch)
@@ -372,18 +362,14 @@ contains
         type(immutable_lease_t), intent(inout) :: lease
         integer, intent(out) :: ierr
         integer(int64), intent(out), optional :: epoch
-        integer(c_long_long) :: current_epoch
-        character(kind=c_char) :: ignored(1)
+        integer(int64) :: current
 
+        current = 0
         ierr = IMMUTABLE_INVALID
-        if (.not. lease%active) return
-        call lease_update(store, 4, lease%owner, lease%owner_start, '', &
-            lease%token, '', '', '', ignored, current_epoch, ierr)
-        if (ierr == IMMUTABLE_OK) then
-            lease%active = .false.
-            call clear_lease_scope(lease)
-        end if
-        if (present(epoch)) epoch = int(current_epoch, int64)
+        if (store%initialized .and. lease%active) call lease_end(store%root_dir, &
+            lease%owner, lease%owner_start, lease%token, ierr, current)
+        if (ierr == IMMUTABLE_OK) call clear_lease_scope(lease)
+        if (present(epoch)) epoch = current
     end subroutine immutable_store_lease_release
 
     logical function immutable_lease_covers_blob(store, lease, object_id) &
@@ -448,117 +434,12 @@ contains
     subroutine clear_lease_scope(lease)
         type(immutable_lease_t), intent(inout) :: lease
 
+        lease%active = .false.
         if (allocated(lease%blob_slots)) deallocate (lease%blob_slots)
         if (allocated(lease%store_root)) deallocate(lease%store_root)
         if (allocated(lease%protected_kinds)) deallocate(lease%protected_kinds)
         if (allocated(lease%protected_ids)) deallocate(lease%protected_ids)
     end subroutine clear_lease_scope
-
-    subroutine acquire_lease(store, operation, owner, owner_start, reason, &
-            kind, object_id, lease, ierr, epoch)
-        type(immutable_store_t), intent(in) :: store
-        integer, intent(in) :: operation
-        character(len=*), intent(in) :: owner, owner_start, reason, kind, object_id
-        type(immutable_lease_t), intent(out) :: lease
-        integer, intent(out) :: ierr
-        integer(int64), intent(out), optional :: epoch
-        integer(c_long_long) :: current_epoch
-        character(kind=c_char) :: token(256)
-
-        lease%active = .false.
-        call lease_update(store, operation, owner, owner_start, reason, '', kind, &
-            object_id, '', token, current_epoch, ierr)
-        if (ierr == IMMUTABLE_OK) then
-            lease%owner = trim(owner)
-            lease%owner_start = trim(owner_start)
-            lease%token = from_c_text(token)
-            lease%active = .true.
-        end if
-        if (present(epoch)) epoch = int(current_epoch, int64)
-    end subroutine acquire_lease
-
-    subroutine lease_update(store, operation, owner, owner_start, reason, token, &
-            kind, object_id, roots, out_token, epoch, ierr)
-        type(immutable_store_t), intent(in) :: store
-        integer, intent(in) :: operation
-        character(len=*), intent(in) :: owner, owner_start, reason, token
-        character(len=*), intent(in) :: kind, object_id, roots
-        character(kind=c_char), intent(out) :: out_token(*)
-        integer(c_long_long), intent(out) :: epoch
-        integer, intent(out) :: ierr
-        character(kind=c_char), allocatable :: c_root(:), c_owner(:), c_start(:)
-        character(kind=c_char), allocatable :: c_reason(:), c_token(:), c_kind(:)
-        character(kind=c_char), allocatable :: c_id(:), c_roots(:)
-        integer(c_int) :: status
-
-        ierr = IMMUTABLE_INVALID
-        epoch = 0_c_long_long
-        if (.not. store%initialized) return
-        call to_c_text(store%root_dir, c_root)
-        call to_c_text(owner, c_owner)
-        call to_c_text(owner_start, c_start)
-        call to_c_text(reason, c_reason)
-        call to_c_text(token, c_token)
-        call to_c_text(kind, c_kind)
-        call to_c_text(object_id, c_id)
-        call to_c_text(roots, c_roots)
-        status = c_lease_update(c_root, int(operation, c_int), c_owner, c_start, &
-            c_reason, c_token, c_kind, c_id, c_roots, out_token, &
-            int(256, c_size_t), epoch)
-        ierr = IMMUTABLE_IO_ERROR
-        if (status == 0_c_int) ierr = IMMUTABLE_OK
-        if (status == 1_c_int) ierr = IMMUTABLE_MISSING
-        if (status == -2_c_int) ierr = IMMUTABLE_CORRUPT
-        ! This user may not write lease records in the store.
-        if (status == -3_c_int) ierr = IMMUTABLE_UNSUPPORTED
-    end subroutine lease_update
-
-    subroutine build_root_rows(kinds, ids, roots, ierr)
-        character(len=*), intent(in) :: kinds(:), ids(:)
-        character(len=:), allocatable, intent(out) :: roots
-        integer, intent(out) :: ierr
-        integer :: i, n, width, pos
-
-        roots = ''
-        ierr = IMMUTABLE_INVALID
-        if (size(kinds) /= size(ids)) return
-        n = 0
-        do i = 1, size(kinds)
-            if (len_trim(kinds(i)) == 0) return
-            if (len_trim(kinds(i)) > 255) return
-            if (.not. immutable_id_valid(ids(i))) return
-            width = len_trim(kinds(i)) + len_trim(ids(i)) + 2
-            if (n > huge(n) - width) return
-            n = n + width
-        end do
-        if (n == 0) return
-        deallocate(roots)
-        allocate(character(len=n) :: roots)
-        pos = 1
-        do i = 1, size(kinds)
-            width = len_trim(kinds(i)) + len_trim(ids(i)) + 2
-            roots(pos:pos + width - 1) = &
-                trim(kinds(i))//':'//trim(ids(i))//achar(10)
-            pos = pos + width
-        end do
-        ierr = IMMUTABLE_OK
-    end subroutine build_root_rows
-
-    function from_c_text(bytes) result(text)
-        character(kind=c_char), intent(in) :: bytes(:)
-        character(len=:), allocatable :: text
-        integer :: i, n
-
-        n = 0
-        do i = 1, size(bytes)
-            if (bytes(i) == c_null_char) exit
-            n = n + 1
-        end do
-        allocate(character(len=n) :: text)
-        do i = 1, n
-            text(i:i) = bytes(i)
-        end do
-    end function from_c_text
 
     subroutine immutable_store_file_info(store, object_id, size_bytes, &
             mtime_ns, inode, ierr)
@@ -590,18 +471,5 @@ contains
         call file_hash(file, digest, ierr)
         call file_close(file, status)
     end subroutine immutable_store_hash_file
-
-
-    subroutine to_c_text(text, c_string)
-        character(len=*), intent(in) :: text
-        character(kind=c_char), allocatable, intent(out) :: c_string(:)
-        integer :: i, n
-        n = len_trim(text)
-        allocate(c_string(n + 1))
-        do i = 1, n
-            c_string(i) = char(iachar(text(i:i)), kind=c_char)
-        end do
-        c_string(n + 1) = c_null_char
-    end subroutine to_c_text
 
 end module fx_immutable_store

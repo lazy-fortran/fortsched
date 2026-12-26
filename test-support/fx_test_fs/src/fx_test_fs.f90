@@ -1,141 +1,151 @@
 module fx_test_fs
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_int64_t, c_null_char
+    !! File operations of the tests, with 0 for success. They change only what
+    !! lies below a temporary folder.
+    use, intrinsic :: iso_c_binding, only: c_char, c_null_char
+    use fortstd_status, only: status_t, STD_ERR_NOT_FOUND
+    use fortstd_string, only: starts_with
+    use fortstd_system, only: file_t, file_close, file_lock, file_open, file_set_permissions, file_unlock, &
+        folder_create, folder_exists, folder_remove_tree, name_rename, name_resolve, &
+        system_set_variable, CREATE_IF_MISSING, OPEN_READ_WRITE
     implicit none
     private
     public :: fx_test_mkdir_p, fx_test_remove_tree, fx_test_rename
-    public :: fx_test_symlink, fx_test_chmod, fx_test_sleep_ms
+    public :: fx_test_chmod
     public :: fx_test_lock, fx_test_unlock
-    public :: fx_test_descriptor_count, fx_test_set_variable
-    public :: fx_test_lock_directory, fx_test_temp_root
-
-    interface
-        integer(c_int) function c_lock(path) bind(C, name='fx_test_fs_lock')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_lock
-        integer(c_int) function c_unlock(fd) bind(C, name='fx_test_fs_unlock')
-            import :: c_int
-            integer(c_int), value :: fd
-        end function c_unlock
-        integer(c_int) function c_lock_directory(path) &
-                bind(C, name='fx_test_fs_lock_directory')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_lock_directory
-        integer(c_int) function c_temp_root(out, cap) &
-                bind(C, name='fx_test_fs_temp_root')
-            import :: c_char, c_int
-            character(kind=c_char), intent(out) :: out(*)
-            integer(c_int), value :: cap
-        end function c_temp_root
-        integer(c_int) function c_descriptor_count() &
-                bind(C, name='fx_test_fs_descriptor_count')
-            import :: c_int
-        end function c_descriptor_count
-        integer(c_int) function c_mkdir_p(path) &
-                bind(C, name='fx_test_fs_mkdir_p')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_mkdir_p
-        integer(c_int) function c_remove_tree(path) &
-                bind(C, name='fx_test_fs_remove_tree')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_remove_tree
-        integer(c_int) function c_rename(source, destination) &
-                bind(C, name='fx_test_fs_rename')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: source(*)
-            character(kind=c_char), intent(in) :: destination(*)
-        end function c_rename
-        integer(c_int) function c_symlink(target, link_path) &
-                bind(C, name='fx_test_fs_symlink')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: target(*)
-            character(kind=c_char), intent(in) :: link_path(*)
-        end function c_symlink
-        integer(c_int) function c_chmod(path, mode) &
-                bind(C, name='fx_test_fs_chmod')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-            integer(c_int), value :: mode
-        end function c_chmod
-        integer(c_int) function c_set_variable(name, value) &
-                bind(C, name='fx_test_fs_set_variable')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: name(*), value(*)
-        end function c_set_variable
-        integer(c_int) function c_sleep_ms(milliseconds) &
-                bind(C, name='fx_test_fs_sleep_ms')
-            import :: c_int, c_int64_t
-            integer(c_int64_t), value :: milliseconds
-        end function c_sleep_ms
-    end interface
+    public :: fx_test_set_variable, fx_test_temp_root
 
 contains
 
-    integer function fx_test_lock(path) result(fd)
+    pure integer function result_of(status) result(ierr)
+        type(status_t), intent(in) :: status
+        ierr = merge(0, -1, status%ok())
+    end function result_of
+
+    subroutine temporary_folder(path, status)
+        !! TMPDIR or /var/tmp, without symbolic links.
+        character(len=:), allocatable, intent(out) :: path
+        type(status_t), intent(out) :: status
+        character(len=4096) :: selected
+        integer :: missing
+
+        call get_environment_variable('TMPDIR', selected, status=missing)
+        if (missing /= 0 .or. len_trim(selected) == 0) selected = '/var/tmp'
+        call name_resolve(trim(selected), path, status)
+    end subroutine temporary_folder
+
+    logical function is_fixture(path)
         character(len=*), intent(in) :: path
-        fd = int(c_lock(trim(path)//c_null_char))
-    end function fx_test_lock
+        character(len=4096) :: selected
+        character(len=:), allocatable :: temporary, physical
+        type(status_t) :: status
+        integer :: missing
 
-    integer function fx_test_unlock(fd) result(ierr)
-        integer, intent(inout) :: fd
-        ierr = int(c_unlock(int(fd, c_int)))
-        fd = -1
-    end function fx_test_unlock
+        is_fixture = .false.
+        if (index(path//'/', '/../') > 0 .or. index(path//'/', '/./') > 0 .or. &
+            index(path(2:), '//') > 0) return
+        is_fixture = is_below(path, '/tmp') .or. is_below(path, '/var/tmp')
+        call name_resolve('/tmp', physical, status)
+        if (status%ok()) is_fixture = is_fixture .or. is_below(path, physical)
+        call name_resolve('/var/tmp', physical, status)
+        if (status%ok()) is_fixture = is_fixture .or. is_below(path, physical)
+        call get_environment_variable('TMPDIR', selected, status=missing)
+        if (missing == 0) is_fixture = is_fixture .or. is_below(path, trim(selected))
+        call temporary_folder(temporary, status)
+        if (status%ok()) is_fixture = is_fixture .or. is_below(path, temporary)
+    end function is_fixture
 
-    integer function fx_test_lock_directory(path) result(fd)
-        character(len=*), intent(in) :: path
-        fd = int(c_lock_directory(trim(path)//c_null_char))
-    end function fx_test_lock_directory
-
-    integer function fx_test_descriptor_count() result(count)
-        count = c_descriptor_count()
-    end function fx_test_descriptor_count
+    pure logical function is_below(path, folder)
+        character(len=*), intent(in) :: path, folder
+        is_below = len(folder) > 1 .and. starts_with(path, folder//'/') .and. &
+            len(path) > len(folder) + 1
+    end function is_below
 
     integer function fx_test_temp_root(out, cap) result(ierr)
+        !! Ends with a null character.
         character(kind=c_char), intent(out) :: out(*)
         integer, intent(in) :: cap
-        ierr = int(c_temp_root(out, int(cap, c_int)))
+        character(len=:), allocatable :: path
+        type(status_t) :: status
+        integer :: k
+
+        call temporary_folder(path, status)
+        ierr = -1
+        if (.not. status%ok() .or. len(path) >= cap) return
+        do k = 1, len(path)
+            out(k) = path(k:k)
+        end do
+        out(len(path) + 1) = c_null_char
+        ierr = 0
     end function fx_test_temp_root
+
+    integer function fx_test_lock(path, lock) result(ierr)
+        character(len=*), intent(in) :: path
+        type(file_t), intent(out) :: lock
+        type(status_t) :: status
+
+        call file_open(lock, trim(path), OPEN_READ_WRITE, status, CREATE_IF_MISSING, &
+            int(o'600'), follow=.false.)
+        if (status%ok()) call file_lock(lock, status)
+        ierr = result_of(status)
+    end function fx_test_lock
+
+    integer function fx_test_unlock(lock) result(ierr)
+        type(file_t), intent(inout) :: lock
+        type(status_t) :: status, closing
+
+        ! a child process may hold a copy of the open file
+        call file_unlock(lock, status)
+        call file_close(lock, closing)
+        ierr = merge(0, -1, status%ok() .and. closing%ok())
+    end function fx_test_unlock
 
     integer function fx_test_mkdir_p(path) result(ierr)
         character(len=*), intent(in) :: path
-        ierr = int(c_mkdir_p(trim(path)//c_null_char))
+        type(status_t) :: status
+
+        call folder_create(trim(path), status, parents=.true.)
+        ierr = result_of(status)
+        if (.not. folder_exists(trim(path))) ierr = -1
     end function fx_test_mkdir_p
 
     integer function fx_test_remove_tree(path) result(ierr)
+        !! What is not there is no error.
         character(len=*), intent(in) :: path
-        ierr = int(c_remove_tree(trim(path)//c_null_char))
+        type(status_t) :: status
+
+        ierr = -1
+        if (.not. is_fixture(trim(path))) return
+        call folder_remove_tree(trim(path), status)
+        if (status%code == STD_ERR_NOT_FOUND) status = status_t()
+        ierr = result_of(status)
     end function fx_test_remove_tree
 
     integer function fx_test_rename(source, destination) result(ierr)
         character(len=*), intent(in) :: source, destination
-        ierr = int(c_rename(trim(source)//c_null_char, &
-            trim(destination)//c_null_char))
-    end function fx_test_rename
+        type(status_t) :: status
 
-    integer function fx_test_symlink(target, link_path) result(ierr)
-        character(len=*), intent(in) :: target, link_path
-        ierr = int(c_symlink(trim(target)//c_null_char, &
-            trim(link_path)//c_null_char))
-    end function fx_test_symlink
+        ierr = -1
+        if (.not. (is_fixture(trim(source)) .and. is_fixture(trim(destination)))) return
+        call name_rename(trim(source), trim(destination), status)
+        ierr = result_of(status)
+    end function fx_test_rename
 
     integer function fx_test_chmod(path, mode) result(ierr)
         character(len=*), intent(in) :: path
         integer, intent(in) :: mode
-        ierr = int(c_chmod(trim(path)//c_null_char, int(mode, c_int)))
+        type(status_t) :: status
+
+        ierr = -1
+        if (.not. is_fixture(trim(path))) return
+        call file_set_permissions(trim(path), mode, status)
+        ierr = result_of(status)
     end function fx_test_chmod
 
     integer function fx_test_set_variable(name, value) result(ierr)
         character(len=*), intent(in) :: name, value
-        ierr = int(c_set_variable(trim(name)//c_null_char, trim(value)//c_null_char))
+        type(status_t) :: status
+
+        call system_set_variable(trim(name), trim(value), status)
+        ierr = result_of(status)
     end function fx_test_set_variable
-
-    integer function fx_test_sleep_ms(milliseconds) result(ierr)
-        integer(c_int64_t), intent(in) :: milliseconds
-        ierr = int(c_sleep_ms(milliseconds))
-    end function fx_test_sleep_ms
-
 end module fx_test_fs

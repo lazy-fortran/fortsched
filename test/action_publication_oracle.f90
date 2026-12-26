@@ -1,5 +1,6 @@
 module action_publication_oracle
     use, intrinsic :: iso_c_binding, only: c_int64_t
+    use fortstd_system, only: file_t
     use fx_proc, only: proc_pid
     use fx_action_result_store, only: action_result_action_key
     use fx_test_fs, only: fx_test_mkdir_p, fx_test_lock, fx_test_unlock
@@ -14,8 +15,8 @@ module action_publication_oracle
     type :: publication_probe_t
         character(len=512) :: root = ''
         character(len=64) :: key = ''
-        integer :: action_lock = -1
-        integer :: metadata_lock = -1
+        type(file_t) :: action_lock
+        logical :: locked = .false.
         integer :: pid = -1
         integer(c_int64_t) :: start = -1
     end type publication_probe_t
@@ -33,9 +34,8 @@ contains
         directory = trim(root)//'/actions/sha256/'//probe%key(1:2)
         ierr = fx_test_mkdir_p(directory)
         if (ierr /= 0) return
-        probe%action_lock = fx_test_lock(directory//'/'//probe%key//'.lock')
-        ierr = 0
-        if (probe%action_lock < 0) ierr = -1
+        ierr = fx_test_lock(directory//'/'//probe%key//'.lock', probe%action_lock)
+        probe%locked = ierr == 0
     end subroutine publication_probe_lock
 
     subroutine publication_probe_observe(probe, pid, pending_id, ierr, &
@@ -94,8 +94,9 @@ contains
 
         call verify_identity(probe, ierr)
         if (ierr /= 0) return
-        if (probe%action_lock >= 0) then
+        if (probe%locked) then
             unlock_error = fx_test_unlock(probe%action_lock)
+            probe%locked = .false.
             if (unlock_error /= 0) then
                 ierr = unlock_error
                 return
@@ -107,8 +108,8 @@ contains
         type(publication_probe_t), intent(inout) :: probe
         integer :: ignored
 
-        if (probe%action_lock >= 0) ignored = fx_test_unlock(probe%action_lock)
-        if (probe%metadata_lock >= 0) ignored = fx_test_unlock(probe%metadata_lock)
+        if (probe%locked) ignored = fx_test_unlock(probe%action_lock)
+        probe%locked = .false.
     end subroutine publication_probe_unlock
 
     subroutine publication_probe_conflict(probe, ierr)

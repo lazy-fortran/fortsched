@@ -260,7 +260,7 @@ contains
             else
                 open (newunit=unit, file=trim(store%root_dir)//'/.fx-metadata/leases', &
                     status='replace', action='write')
-                write (unit, '(a)') 'fxleases3|7'
+                write (unit, '(a)') 'fxleases2|7'
                 write (unit, '(a)') 'G|R||generation-owner|start-1|generation|tree'
                 write (unit, '(a)') 'O|'//outer
                 write (unit, '(a)') 'G|R||fx-publisher|start-1|publication|tree'

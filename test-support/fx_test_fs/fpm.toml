@@ -9,3 +9,6 @@ type = "static"
 
 [install]
 library = false
+
+[dependencies]
+fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "9a13583ce88c6355648396ff9ade5328a30576cf" }

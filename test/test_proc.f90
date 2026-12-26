@@ -33,7 +33,7 @@ program test_proc
     call proc_exec_silent([character(len=20) :: 'sleep', '1'], 2, code)
     call proc_file_read(path, text, n, ierr)
     call test_assert_equal_str(suite, 'late', text, 'the descendant finished')
-    call proc_exec_silent([character(len=len(path)) :: 'rm', path], 2, code)
+    call proc_exec_silent([character(len=200) :: 'rm', path], 2, code)
     call test_suite_summary(suite)
     call test_suite_exit(suite)
 end program test_proc

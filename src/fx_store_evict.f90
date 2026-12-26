@@ -1,25 +1,26 @@
 module fx_store_evict
     !! Keeps the store below a size limit.
     !!
-    !! Computers share a store on file systems whose locks hold only on one of
-    !! them, so this takes no lock. It is safe because of three facts. A reader
-    !! checks the hash of what it reads, so a removed object is only a miss.
-    !! Whoever uses an object or a record again renews its time. Nothing used
-    !! within the grace period is removed. Several computers may do this at the
-    !! same time.
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_null_char
+    !! Others use the store meanwhile. This is safe because of four facts. A
+    !! reader checks the hash of what it reads, so a removed object is only a
+    !! miss. Whoever uses an object or a record again renews its time, and what
+    !! has a new time stays. Nothing used within the grace period is removed.
+    !! While objects are removed nobody gets a lease, and those that others got
+    !! since the start count.
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_map, only: str_map_t
     use fortstd_status, only: status_t, STD_ERR_NOT_FOUND
     use fortstd_string, only: string_list_t, ends_with, starts_with
     use fortstd_system, only: folder_t, file_info_t, file_exists, file_info, &
         file_read_all, file_remove, file_write_all, folder_close, folder_list, &
-        folder_open, folder_remove_tree, time_now, KIND_FILE
+        folder_locks_shared, folder_open, folder_remove_tree, time_now, KIND_FILE
     use fx_action_files, only: record_read, RECORD_OK
     use fx_action_result_record, only: action_result_record_parse, &
         ACTION_RECORD_BOUND, ACTION_RECORD_CONFLICT
     use fx_immutable_manifest, only: immutable_id_valid
     use fx_store_files, only: store_folder
+    use fx_store_leases, only: leases_t, leases_close, leases_objects, leases_open
+    use fx_immutable_constants, only: IMMUTABLE_OK
     implicit none
     private
 
@@ -73,15 +74,10 @@ module fx_store_evict
         integer :: n_records = 0, n_overdue = 0, n_removable = 0
         integer, allocatable :: children(:)
         integer :: n_children = 0
+        !! A lease names a tree that came after the objects were listed, so what
+        !! is in it is not known.
+        logical :: new_tree = .false.
     end type scan_t
-
-    interface
-        integer(c_int) function c_locks_hold(root) &
-                bind(C, name='fx_immutable_gc_supported')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: root(*)
-        end function c_locks_hold
-    end interface
 
     public :: store_evict, store_evict_due
 
@@ -96,6 +92,7 @@ contains
         type(evict_stats_t), intent(out) :: stats
         integer, intent(out) :: code
         type(scan_t) :: scan
+        type(leases_t) :: leases
         logical :: ok
 
         code = supported(root)
@@ -111,12 +108,17 @@ contains
         scan%stats%bytes_after = scan%stats%bytes_before
         if (ok) call find_records(scan, ok)
         if (ok .and. (scan%stats%bytes_before > limits%most .or. scan%n_overdue > 0)) then
-            call find_leases(scan, ok)
+            call find_leases(scan, leases, ok)
             if (ok) then
+                call leases_close(leases)
                 call read_trees(scan)
                 call remove_records(scan, records_to_remove(scan))
+                call find_leases(scan, leases, ok)
+            end if
+            if (ok) then
                 call reach(scan, 1)
-                call remove_objects(scan)
+                if (.not. scan%new_tree) call remove_objects(scan)
+                call leases_close(leases)
             end if
         end if
         stats = scan%stats
@@ -148,12 +150,14 @@ contains
     end subroutine store_evict_due
 
     integer function supported(root)
+        !! Where locks hold only on one computer, a lease of another may be lost.
         character(len=*), intent(in) :: root
-        select case (c_locks_hold(root//c_null_char))
-        case (0); supported = EVICT_UNSUPPORTED
-        case (1:); supported = EVICT_OK
-        case default; supported = EVICT_ERROR
-        end select
+        type(status_t) :: status
+        logical :: shared
+
+        call folder_locks_shared(root, shared, status)
+        supported = merge(EVICT_OK, EVICT_UNSUPPORTED, shared)
+        if (.not. status%ok()) supported = EVICT_ERROR
     end function supported
 
     ! what is there
@@ -337,83 +341,34 @@ contains
         end do
     end subroutine read_trees
 
-    subroutine find_leases(scan, ok)
-        !! Objects that others than the action records need. Older versions kept
-        !! leases for the records too, which count no longer. If the file is there
-        !! but cannot be read, nothing may be removed.
+    subroutine find_leases(scan, leases, ok)
+        !! Marks what others than the action records need. If this cannot be
+        !! known, nothing may be removed. With `ok` nobody changes the leases
+        !! until they are closed.
         type(scan_t), intent(inout) :: scan
+        type(leases_t), intent(out) :: leases
         logical, intent(out) :: ok
-        character(len=:), allocatable :: text
-        character(len=ID_LEN) :: fields(8)
-        type(status_t) :: status
-        integer :: first, last, n
-        logical :: counts, is_tree
+        character(len=ID_LEN), allocatable :: ids(:)
+        logical, allocatable :: trees(:)
+        type(object_t) :: tree
+        integer :: code, k, object
 
-        call file_read_all(scan%root//METADATA//'/leases', text, status)
-        ok = status%ok() .or. status%code == STD_ERR_NOT_FOUND
-        counts = .false.
-        is_tree = .false.
-        first = 1
-        do while (first <= len(text))
-            last = index(text(first:), NEWLINE)
-            last = merge(first + last - 2, len(text), last > 0)
-            call split_lease(text(first:last), fields, n)
-            first = last + 2
-            if (n == 2 .and. fields(1) == 'O') then
-                if (counts) call lease(fields(2), is_tree)
-            else if (n == 7 .and. fields(1) == 'G') then
-                ! G|type|token|owner|start|reason|kind, one O|hash per object follows
-                counts = needed(fields(4), fields(5)) .and. is_kind(fields(7))
-                is_tree = fields(7) == 'tree'
-            else if (n == 7) then
-                ! type|token|owner|start|reason|kind|hash
-                if (needed(fields(3), fields(4)) .and. is_kind(fields(6))) &
-                    call lease(fields(7), fields(6) == 'tree')
+        call leases_open(scan%root, leases, code)
+        ok = code == IMMUTABLE_OK
+        if (.not. ok) return
+        call leases_objects(leases, ids, trees)
+        scan%objects%leased = .false.
+        do k = 1, size(ids)
+            object = object_of(scan, ids(k), trees(k))
+            if (object > 0) then
+                scan%objects(object)%leased = .true.
+            else if (trees(k)) then
+                tree%id = ids(k)
+                tree%is_tree = .true.
+                if (file_exists(object_path(scan%root, tree))) scan%new_tree = .true.
             end if
         end do
-
-    contains
-
-        subroutine lease(id, tree)
-            character(len=*), intent(in) :: id
-            logical, intent(in) :: tree
-            integer :: k
-            k = object_of(scan, id, tree)
-            if (k > 0) scan%objects(k)%leased = .true.
-        end subroutine lease
-
-        pure logical function needed(owner, start)
-            character(len=*), intent(in) :: owner, start
-            needed = start /= 'fx-action-v1' .and. owner /= 'fx-publisher' .and. &
-                owner /= 'fx-action-files'
-        end function needed
-
-        pure logical function is_kind(text)
-            character(len=*), intent(in) :: text
-            is_kind = text == 'blob' .or. text == 'tree'
-        end function is_kind
-
     end subroutine find_leases
-
-    subroutine split_lease(line, fields, n)
-        !! Longer fields are cut, which only ones without a meaning here are.
-        character(len=*), intent(in) :: line
-        character(len=*), intent(out) :: fields(:)
-        integer, intent(out) :: n
-        integer :: k, first
-
-        fields = ''
-        n = 1
-        first = 1
-        do k = 1, len(line) + 1
-            if (k <= len(line)) then
-                if (line(k:k) /= '|') cycle
-            end if
-            if (n <= size(fields)) fields(n) = line(first:k - 1)
-            first = k + 1
-            if (k <= len(line)) n = n + 1
-        end do
-    end subroutine split_lease
 
     ! what stays
 

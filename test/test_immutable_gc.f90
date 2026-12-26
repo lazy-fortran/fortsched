@@ -6,9 +6,9 @@ program test_immutable_gc
     use fx_test_process, only: test_process_spawn, test_process_wait_once, &
         test_process_signal, test_process_clock_ms, test_process_sleep_ms
     use fx_proc, only: proc_pid
-    use fx_test_fs, only: fx_test_remove_tree, fx_test_mkdir_p
+    use fx_test_fs, only: fx_test_remove_tree
     use fx_immutable_store, only: immutable_store_t, immutable_lease_t, &
-        immutable_tree_entry_t, IMMUTABLE_OK, IMMUTABLE_IO_ERROR, &
+        immutable_tree_entry_t, IMMUTABLE_OK, &
         IMMUTABLE_BLOB, immutable_store_init, immutable_store_put_blob, &
         immutable_store_blob_path, immutable_store_tree_path, &
         immutable_store_root_set, immutable_store_reason_release, &
@@ -19,7 +19,7 @@ program test_immutable_gc
     use fx_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_publish, &
         action_result_action_key, ACTION_RESULT_OK, ACTION_RESULT_CONFLICT
-    use fx_immutable_gc, only: immutable_store_collect, IMMUTABLE_GC_CHANGED
+    use fx_store_evict, only: store_evict, evict_limits_t, evict_stats_t, EVICT_OK
     implicit none
 
     type(test_suite_t) :: suite
@@ -32,13 +32,12 @@ program test_immutable_gc
         pending_blob, read_blob
     character(len=64) :: tree_id, bound_id, action_key
     character(len=64) :: conflict_a, conflict_b, conflict_blob_a, conflict_blob_b
-    character(len=64) :: malformed_blob
     character(len=64) :: ids(1), group_ids(8)
     character(len=4) :: kinds(1), group_kinds(8)
-    integer :: ierr, scanned, deleted, unit, i
+    integer :: ierr, unit, i
     character(len=32) :: group_payload
     character(len=512) :: argument
-    integer(int64) :: allocated, reclaimed
+    type(evict_stats_t) :: stats
     logical :: exists
 
     call get_command_argument(1, argument)
@@ -87,33 +86,22 @@ program test_immutable_gc
         'restore', 'blob', read_blob, reading, ierr)
     call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, 'read lease registers')
 
-    call collect(1, 1, 0_int64, 0_int64)
-    call test_assert_equal_int(suite, IMMUTABLE_IO_ERROR, ierr, &
-        'incomplete inventory fails closed')
-    call exists_blob(orphan_blob, .true., 'scan cap preserves orphan')
-    call collect(100, 10, huge(0_int64)/2, 0_int64)
-    call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, 'age floor accepted')
-    call test_assert_equal_int(suite, 0, deleted, 'age floor prevents deletion')
-    call collect(100, 10, 0_int64, huge(0_int64)/2, 100)
-    call test_assert_equal_int(suite, 0, deleted, &
-        'both pressure thresholds prevent deletion')
-    call test_assert(suite, allocated > 0_int64 .and. scanned >= 5, &
-        'allocated bytes and object inodes are reported')
-    call collect(100, 1, 0_int64, huge(0_int64)/2, 0)
-    call test_assert_equal_int(suite, 1, deleted, &
-        'inode pressure collects even below byte threshold')
-    call collect(100, 1, 0_int64, 0_int64)
-    call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, &
-        'bounded collection succeeds')
-    call test_assert_equal_int(suite, 1, deleted, 'delete count is capped')
+    call collect(most=huge(0_int64))
+    call test_assert(suite, ierr == EVICT_OK .and. stats%objects_removed == 0, &
+        'what fits is kept')
+    call test_assert(suite, stats%bytes_before > 0, 'allocated bytes are reported')
+    call collect(grace=3600_int64)
+    call test_assert(suite, ierr == EVICT_OK .and. stats%objects_removed == 0, &
+        'the grace period prevents deletion')
+    call exists_blob(orphan_blob, .true., 'a young orphan survives')
+    call collect()
+    call test_assert(suite, ierr == EVICT_OK .and. stats%objects_removed == 2, &
+        'exactly the two orphans go')
     call exists_blob(root_blob, .true., 'tree child survives')
     call exists_blob(pending_blob, .true., 'publication lease survives')
     call exists_blob(read_blob, .true., 'read lease survives')
     call exists_tree(tree_id, .true., 'durable root survives')
 
-    call collect(100, 10, 0_int64, 0_int64)
-    call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, &
-        'second bounded collection succeeds')
     call exists_blob(orphan_blob, .false., 'orphan blob is collected')
     call exists_blob(extra_orphan, .false., 'second orphan is collected')
     call exists_blob(root_blob, .true., 'rooted blob survives sweep')
@@ -122,7 +110,7 @@ program test_immutable_gc
         'publication lease releases')
     call immutable_store_lease_release(store, reading, ierr)
     call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, 'read lease releases')
-    call collect(100, 10, 0_int64, 0_int64)
+    call collect()
     call exists_blob(pending_blob, .false., 'released publication is collected')
     call exists_blob(read_blob, .false., 'released read object is collected')
 
@@ -130,7 +118,7 @@ program test_immutable_gc
         'result', ierr)
     call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, &
         'first worktree version releases')
-    call collect(100, 10, 0_int64, 0_int64)
+    call collect()
     call exists_tree(tree_id, .true., 'second version retains tree')
     call exists_blob(root_blob, .true., 'second version retains blob')
 
@@ -141,7 +129,7 @@ program test_immutable_gc
         'result', ierr)
     call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, &
         'second worktree version releases')
-    call collect(100, 10, 0_int64, 0_int64)
+    call collect()
     call exists_tree(bound_id, .true., 'action record retains result tree')
     call exists_blob(root_blob, .true., 'action record retains result blob')
 
@@ -157,7 +145,7 @@ program test_immutable_gc
     end if
     call test_assert_equal_int(suite, 0, ierr, &
         'retired marker records no result graph')
-    call collect(100, 10, 0_int64, 0_int64)
+    call collect()
     call exists_tree(bound_id, .false., 'retired result tree is collected')
     call exists_blob(root_blob, .false., 'retired result blob is collected')
 
@@ -174,45 +162,13 @@ program test_immutable_gc
     call test_assert_equal_int(suite, ACTION_RESULT_CONFLICT, ierr, &
         'second result records conflict')
     action_key = action_result_action_key('conflicting-action')
-    call collect(100, 10, 0_int64, 0_int64)
+    call collect()
     call exists_tree(conflict_a, .true., 'conflict record retains first tree')
     call exists_tree(conflict_b, .true., 'conflict record retains second tree')
     call exists_blob(conflict_blob_a, .true., &
         'conflict record retains first blob')
     call exists_blob(conflict_blob_b, .true., &
         'conflict record retains second blob')
-
-    call put_text('malformed-orphan', malformed_blob)
-    action_key = action_result_action_key('malformed-action')
-    record = trim(root)//'/actions/sha256/'//action_key(1:2)//'/'//action_key
-    ierr = fx_test_mkdir_p(trim(root)//'/actions/sha256/'//action_key(1:2))
-    call test_assert_equal_int(suite, 0, ierr, &
-        'malformed record directory is prepared')
-    open(newunit=unit, file=trim(record), status='replace', iostat=ierr)
-    if (ierr == 0) then
-        write(unit, '(A)') 'bad action record'
-        close(unit, iostat=ierr)
-    end if
-    call test_assert_equal_int(suite, 0, ierr, 'malformed record is written')
-    call collect(100, 10, 0_int64, huge(0_int64)/2, 100)
-    call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, &
-        'under-budget inventory need not inspect malformed action')
-    call test_assert_equal_int(suite, 0, deleted, &
-        'under-budget inventory deletes nothing')
-    call exists_blob(malformed_blob, .true., &
-        'under-budget orphan remains available')
-    call collect(100, 10, 0_int64, 0_int64)
-    call test_assert_equal_int(suite, IMMUTABLE_IO_ERROR, ierr, &
-        'malformed record stops collection')
-    call exists_blob(malformed_blob, .true., &
-        'malformed record preserves otherwise orphaned blob')
-    open(newunit=unit, file=trim(record), status='old', iostat=ierr)
-    if (ierr == 0) close(unit, status='delete', iostat=ierr)
-    call test_assert_equal_int(suite, 0, ierr, &
-        'malformed fixture is removed')
-    call collect(100, 10, 0_int64, 0_int64)
-    call exists_blob(malformed_blob, .false., &
-        'orphan becomes collectible after repair')
 
     group_kinds = 'blob'
     do i = 1, 8
@@ -224,15 +180,15 @@ program test_immutable_gc
     call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, &
         'eight-object root group registers')
     call assert_compact_group()
-    call collect(100, 100, 0_int64, 0_int64)
-    call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, &
+    call collect()
+    call test_assert_equal_int(suite, EVICT_OK, ierr, &
         'compact lease snapshot is parsed')
     do i = 1, 8
         call exists_blob(group_ids(i), .true., 'compact group member survives')
     end do
     call immutable_store_reason_release(store, 'compact-owner', 'version1', &
         'group', ierr)
-    call collect(100, 100, 0_int64, 0_int64)
+    call collect()
     do i = 1, 8
         call exists_blob(group_ids(i), .false., &
             'released compact group member is collected')
@@ -316,17 +272,16 @@ contains
         clean = .true.
         passes = 0
         do while (test_process_clock_ms() < deadline)
-            call collect(512, 1, 0_int64, 0_int64)
+            call collect()
             passes = passes + 1
-            if (deleted > 1 .or. scanned > 512) clean = .false.
-            if (ierr /= IMMUTABLE_OK .and. ierr /= IMMUTABLE_GC_CHANGED) clean = .false.
+            if (ierr /= EVICT_OK) clean = .false.
             inquire(file=trim(root)//'/gc-committed', exist=done)
             if (done) exit
             call test_process_wait_once(pid, child_status, state)
             if (state /= 0) exit
         end do
         call test_assert(suite, clean .and. passes > 0, &
-            'concurrent GC respects scan/delete caps and retries changed ownership')
+            'collections run while another process stores')
         call test_assert(suite, done, 'publisher commits all retained results during GC')
         call test_process_signal(pid, 9, status)
         call test_assert_equal_int(suite, 0, status, 'exact publisher receives SIGKILL')
@@ -348,8 +303,8 @@ contains
                 'incarnation', trim(reason), status)
             if (status /= IMMUTABLE_OK) error stop 'unrelated owner release failed'
         end do
-        call collect(512, 512, 0_int64, 0_int64)
-        call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, 'post-crash bounded GC succeeds')
+        call collect()
+        call test_assert_equal_int(suite, EVICT_OK, ierr, 'post-crash bounded GC succeeds')
         do k = 1, 64
             write(payload, '(a,i0)') 'concurrent-payload-', k
             id = sha256_string(trim(payload))
@@ -402,15 +357,16 @@ contains
             'fixture blob publishes')
     end subroutine put_text
 
-    subroutine collect(scan, limit, age, pressure, objects)
-        integer, intent(in) :: scan, limit
-        integer(int64), intent(in) :: age, pressure
-        integer, intent(in), optional :: objects
-        integer :: object_limit
-        object_limit = 0
-        if (present(objects)) object_limit = objects
-        call immutable_store_collect(store, scan, limit, age, pressure, &
-            object_limit, scanned, allocated, deleted, reclaimed, ierr)
+    subroutine collect(most, grace)
+        !! Without limits everything goes that nobody needs, but no record.
+        integer(int64), intent(in), optional :: most, grace
+        type(evict_limits_t) :: limits
+
+        limits%most = 0
+        limits%leftover_age = 3600
+        if (present(most)) limits%most = most
+        if (present(grace)) limits%grace = grace
+        call store_evict(store%root_dir, limits, stats, ierr)
     end subroutine collect
 
     subroutine exists_blob(id, expected, label)

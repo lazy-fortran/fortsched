@@ -9,8 +9,8 @@ program store_stress
     !! the content defined by the key, publish on a miss and run capped
     !! eviction every EVICT_EVERY operations. Any restored byte that differs
     !! is a wrong hit and is reported as WRONG. verify checks every key once.
-    use, intrinsic :: iso_c_binding, only: c_long_long
     use, intrinsic :: iso_fortran_env, only: int64, output_unit
+    use fortstd_system, only: time_now
     use fx_proc, only: proc_pid
     use fx_immutable_manifest, only: immutable_tree_entry_t
     use fx_action_result_store, only: action_result_store_t, &
@@ -19,12 +19,6 @@ program store_stress
         action_result_evict, action_result_evict_stats_t, &
         action_result_store_policy, ACTION_RESULT_OK
     implicit none
-
-    interface
-        integer(c_long_long) function unix_time() bind(C, name='fx_c_unix_time')
-            import c_long_long
-        end function unix_time
-    end interface
 
     character(len=4096) :: mode, root, arg
     type(action_result_store_t) :: store
@@ -78,8 +72,8 @@ contains
         state = seed * 2654435761_int64 + 1_int64
         hits = 0; misses = 0; wrong = 0; pub_ok = 0; pub_err = 0
         evicts = 0; retired = 0; deleted = 0; restore_miss = 0; ops = 0
-        t_end = unix_time() + seconds
-        do while (unix_time() < t_end)
+        t_end = time_now() + seconds*1000000000_int64
+        do while (time_now() < t_end)
             state = next(state)
             if (modulo(state, 2_int64) == 0) then
                 k = 1 + modulo(ishft(state, -8), max(1_int64, nkeys / 10))
