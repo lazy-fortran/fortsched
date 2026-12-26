@@ -1,0 +1,13 @@
+task 1
+system x86_64-linux
+folder 4 work
+argument 7 bin/sum
+argument 18 ../data/in put.txt
+argument 13 line 1
+line 2
+argument 0 
+variable 10 HOME=/work
+variable 17 OMP_NUM_THREADS=1
+file x fba13a37a73d657dc0f1e671f0dc714f9891dd4da15ec45bd2a6f83e0434648e 8 7 bin/sum
+file - 1def07dbe06eeb097aafec8a40329937cd20c93a83634b8221ea2b41a894310c 6 15 data/in put.txt
+output 8 work/out
