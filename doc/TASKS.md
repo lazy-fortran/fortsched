@@ -43,6 +43,15 @@ them. A task is itself a value of the store, and its key is its name.
   else is kept.
 - Sorted means ascending by bytes, without repetition. A longer text follows its own beginning.
 
+The job finds the same surroundings on every system:
+
+- Owner and user are 0. Files with `x` have the permissions 755, others 644, folders 755.
+- All files and folders have the modification time 1980-01-01 00:00 UTC (315532800 seconds). Some programs take the time 0 for
+  a missing one, and zip files hold none before 1980.
+- `/tmp` is an empty folder, `/dev` holds `null`, `zero`, `full`, `random` and `urandom`. There is no `/proc` and
+  no `/sys`, no terminal and no network.
+- Clock and random numbers are not fixed. A task that uses them for its answer is not repeatable.
+
 Two tasks with the same key are the same task. Limits are not part of it, because a result that a limit
 ended is not kept.
 
@@ -73,7 +82,11 @@ after a broken connection, the worker repeats the request after one second, then
 worker 1
 system x86_64-linux  *
 memory N                 for one job
+fixed                *   the worker cannot extend its claim
 ```
+
+A worker that says `fixed` gets only claims with a `wall` above 0 and a lease of at least `wall` plus 60 seconds for the
+transfer of values.
 
 One of three answers:
 
