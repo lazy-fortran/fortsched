@@ -245,11 +245,17 @@ contains
         write (unit, '(a)') 'partial'
         close (unit)
         local_err = set_mtime(action_tmp, now - 172800_c_long_long)
+        action_tmp = trim(root)//'/stale/v2/actions/sha256/'//key(1:2)//'/'//key// &
+            '.tmp-0123456789abcdef'
+        open (newunit=unit, file=action_tmp, status='replace', action='write')
+        write (unit, '(a)') 'partial'
+        close (unit)
+        local_err = set_mtime(action_tmp, now - 172800_c_long_long)
         call action_result_evict(store, stats, local_err, max_bytes=0_int64)
         call test_assert_equal_int(suite, ACTION_RESULT_OK, local_err, &
             'run with a dangling record succeeds')
-        call test_assert(suite, stats%temps_removed == 2, &
-            'stale staging directory and record temp are reaped')
+        call test_assert(suite, stats%temps_removed == 3, &
+            'stale staging directory and both record temps are reaped')
         inquire (file=old_temp//'/.', exist=exists)
         call test_assert(suite, .not. exists, 'stale staging directory is removed')
         inquire (file=young_temp//'/.', exist=exists)

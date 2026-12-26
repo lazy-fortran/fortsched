@@ -145,7 +145,7 @@ static void reap_temp(ev_t *g, int dir, const char *name)
 static int is_temp(const char *name)
 {
     return !strncmp(name, ".fx-owned-", 10) || !strncmp(name, ".fx-copy-", 9) ||
-           !strncmp(name, ".tmp.", 5);
+           !strncmp(name, ".tmp.", 5) || strstr(name, ".tmp-") != NULL;
 }
 
 static int open_sub(const char *root, const char *a, const char *b)
@@ -352,7 +352,8 @@ static int scan_actions(ev_t *g, char (**tree_ids)[2][65])
                 continue;
             }
             /* Advisory per-action lock files carry no state. */
-            if (len == 69 && !strcmp(e->d_name + 64, ".lock")) {
+            if ((len == 69 && !strcmp(e->d_name + 64, ".lock")) ||
+                is_temp(e->d_name)) {
                 reap_temp(g, sd, e->d_name);
                 continue;
             }
