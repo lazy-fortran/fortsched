@@ -1,12 +1,13 @@
 module fx_action_result_store
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_long_long, &
-        c_null_char
+    use, intrinsic :: iso_c_binding, only: c_int, c_null_char
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_hash, only: sha256_string
     use fortstd_status, only: status_t
     use fortstd_system, only: file_t, file_info_t, file_info, file_remove, &
         name_rename, random_name, time_now, KIND_FILE
     use fx_action_files
+    use fx_store_evict, only: store_evict, store_evict_due, evict_limits_t, &
+        evict_stats_t, EVICT_OK, EVICT_UNSUPPORTED
     use fx_store_files, only: store_set_durable
     use fx_cache_key, only: cache_digest
     use fx_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_CORRUPT, &
@@ -107,23 +108,6 @@ module fx_action_result_store
     integer, save :: n_pending = 0
     integer(int64), save :: policy_interval = 300_int64
     integer(int64), save :: policy_temp_age = 86400_int64
-
-    interface
-        integer(c_int) function c_store_evict(root, max_bytes, low_bytes, grace, &
-                temp_age, max_age, stats) bind(C, name='fx_store_evict')
-            import :: c_int, c_char, c_long_long
-            character(kind=c_char), intent(in) :: root(*)
-            integer(c_long_long), value :: max_bytes, low_bytes, grace, temp_age, &
-                max_age
-            integer(c_long_long), intent(out) :: stats(7)
-        end function c_store_evict
-        integer(c_int) function c_store_evict_due(root, interval) &
-                bind(C, name='fx_store_evict_due')
-            import :: c_int, c_char, c_long_long
-            character(kind=c_char), intent(in) :: root(*)
-            integer(c_long_long), value :: interval
-        end function c_store_evict_due
-    end interface
 
 contains
 
@@ -287,29 +271,33 @@ contains
         type(action_result_evict_stats_t), intent(out) :: stats
         integer, intent(out) :: ierr
         integer(int64), intent(in), optional :: max_bytes
-        integer(c_long_long) :: raw(7), cap
-        integer(c_int) :: rc
+        type(evict_limits_t) :: limits
+        type(evict_stats_t) :: done
+        integer(int64) :: cap
+        integer :: code
 
         ierr = ACTION_RESULT_INVALID
         if (.not. store%initialized) return
-        cap = int(policy_max_bytes, c_long_long)
-        if (store%max_bytes > 0_int64) cap = int(store%max_bytes, c_long_long)
-        if (present(max_bytes)) cap = int(max(0_int64, max_bytes), c_long_long)
-        if (cap == 0_c_long_long) cap = huge(cap)
-        rc = c_store_evict(store%root_dir//c_null_char, cap, &
-            cap - cap / 5_c_long_long, int(policy_grace, c_long_long), &
-            int(policy_temp_age, c_long_long), int(policy_max_age, c_long_long), &
-            raw)
-        stats%bytes_before = raw(1)
-        stats%bytes_after = raw(2)
-        stats%actions = raw(3)
-        stats%actions_retired = raw(4)
-        stats%objects_deleted = raw(5)
-        stats%temps_removed = raw(6)
-        stats%over_cap = raw(7) /= 0_c_long_long
+        cap = policy_max_bytes
+        if (store%max_bytes > 0_int64) cap = store%max_bytes
+        if (present(max_bytes)) cap = max(0_int64, max_bytes)
+        if (cap == 0_int64) cap = huge(cap)
+        limits%most = cap
+        limits%aim = cap - cap / 5_int64
+        limits%grace = policy_grace
+        limits%leftover_age = policy_temp_age
+        limits%longest_unused = policy_max_age
+        call store_evict(store%root_dir, limits, done, code)
+        stats%bytes_before = done%bytes_before
+        stats%bytes_after = done%bytes_after
+        stats%actions = done%records
+        stats%actions_retired = done%records_removed
+        stats%objects_deleted = done%objects_removed
+        stats%temps_removed = done%leftovers_removed
+        stats%over_cap = done%bytes_after > cap
         ierr = ACTION_RESULT_IO_ERROR
-        if (rc == 0_c_int) ierr = ACTION_RESULT_OK
-        if (rc == -3_c_int) ierr = ACTION_RESULT_UNSUPPORTED
+        if (code == EVICT_OK) ierr = ACTION_RESULT_OK
+        if (code == EVICT_UNSUPPORTED) ierr = ACTION_RESULT_UNSUPPORTED
     end subroutine action_result_evict
 
     subroutine maybe_maintain_after_publish(store)
@@ -320,7 +308,7 @@ contains
         !! in every thread of a parallel build.
         type(action_result_store_t), intent(in) :: store
         integer :: i
-        logical :: known
+        logical :: known, due
 
         known = .false.
         !$omp critical (fx_maintenance_pending)
@@ -328,8 +316,8 @@ contains
             if (pending(i)%root_dir == store%root_dir) known = .true.
         end do
         if (.not. known .and. n_pending < size(pending)) then
-            if (c_store_evict_due(store%root_dir//c_null_char, &
-                int(policy_interval, c_long_long)) == 1_c_int) then
+            call store_evict_due(store%root_dir, policy_interval, due)
+            if (due) then
                 n_pending = n_pending + 1
                 pending(n_pending) = store
             end if

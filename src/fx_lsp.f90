@@ -1,6 +1,8 @@
 module fx_lsp
     use, intrinsic :: iso_fortran_env, only: output_unit, int64, real64
-    use, intrinsic :: iso_c_binding, only: c_char, c_int
+    use fortstd_program, only: input_read
+    use fortstd_status, only: status_t
+    use fortstd_system, only: time_steady
     use fx_diag, only: diag_t
     use fortstd_json_parse, only: json_extract_string, json_extract_int, &
         json_parser_t, json_event_t, json_parser_init, json_parser_next, &
@@ -28,15 +30,6 @@ module fx_lsp
             character(len=*), intent(in) :: uri, text
             type(diag_t), allocatable, intent(out) :: diags(:)
         end subroutine lsp_diagnostic_callback
-    end interface
-
-    interface
-        integer(c_int) function input_bytes(bytes, capacity, timeout_ms) &
-                bind(C, name='fx_stdin_input')
-            import :: c_char, c_int
-            character(kind=c_char), intent(out) :: bytes(*)
-            integer(c_int), intent(in), value :: capacity, timeout_ms
-        end function input_bytes
     end interface
 
     public :: lsp_diagnostic_callback
@@ -194,20 +187,20 @@ contains
         integer, intent(in), optional :: timeout_ms
         logical, intent(out), optional :: ready
         character(:), allocatable, save :: buffered
-        character(kind=c_char) :: bytes(4096)
-        character(len=4096) :: chunk
-        character(:), allocatable :: headers, line
-        integer :: header_end, body_start, length, newline, colon, ios, n, i, wait_ms
-        real(real64) :: deadline
+        character(:), allocatable :: headers, line, bytes
+        type(status_t) :: status
+        integer :: header_end, body_start, length, newline, colon, ios
+        integer(int64) :: deadline
 
         if (.not. allocated(buffered)) buffered = ''
         content = ''
         content_len = 0
         eof = .false.
         if (present(ready)) ready = .false.
-        wait_ms = -1
-        if (present(timeout_ms)) wait_ms = timeout_ms
-        deadline = lsp_now() + real(max(0, wait_ms), real64) / 1000.0_real64
+        deadline = huge(deadline)
+        if (present(timeout_ms)) then
+            if (timeout_ms >= 0) deadline = time_steady() + 1000000_int64 * timeout_ms
+        end if
         do
             header_end = index(buffered, achar(13)//achar(10)//achar(13)//achar(10))
             body_start = header_end + 4
@@ -244,19 +237,10 @@ contains
                 eof = .true.
                 return
             end if
-            n = int(input_bytes(bytes, 4096_c_int, int(wait_ms, c_int)))
-            if (n < 0) then
-                eof = .true.
-                return
-            end if
-            if (n == 0) return
-            do i = 1, n
-                chunk(i:i) = bytes(i)
-            end do
-            buffered = buffered//chunk(:n)
-            if (wait_ms >= 0) then
-                wait_ms = max(0, ceiling((deadline - lsp_now()) * 1000.0_real64))
-            end if
+            call input_read(bytes, eof, status, deadline - time_steady())
+            eof = eof .or. .not. status%ok()
+            if (eof .or. len(bytes) == 0) return
+            buffered = buffered//bytes
         end do
     end subroutine lsp_read_message
 
