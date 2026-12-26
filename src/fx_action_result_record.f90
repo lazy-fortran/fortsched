@@ -1,5 +1,4 @@
 module fx_action_result_record
-    use, intrinsic :: iso_c_binding, only: c_char
     use fx_immutable_manifest, only: immutable_id_valid
     implicit none
     private
@@ -41,24 +40,17 @@ contains
             trim(ids(1))//achar(10)//trim(ids(2))//achar(10)
     end subroutine action_result_conflict_encode
 
-    subroutine action_result_record_parse(bytes, count, action_id, result_id, &
+    subroutine action_result_record_parse(text, action_id, result_id, &
             ids, status)
-        character(kind=c_char), intent(in) :: bytes(:)
-        integer, intent(in) :: count
-        character(len=*), intent(in) :: action_id
+        character(len=*), intent(in) :: text, action_id
         character(len=HASH_LEN), intent(out) :: result_id, ids(2)
         integer, intent(out) :: status
-        character(len=:), allocatable :: text, prefix
-        integer :: i, offset, expected
+        character(len=:), allocatable :: prefix
+        integer :: offset, expected
 
         result_id = ''
         ids = ''
         status = ACTION_RECORD_INVALID
-        if (count < 1 .or. count > size(bytes)) return
-        allocate(character(len=count) :: text)
-        do i = 1, count
-            text(i:i) = bytes(i)
-        end do
         prefix = 'FXACTION2'//achar(10)//trim(action_id)//achar(10)
         if (len(text) <= len(prefix)) return
         if (text(1:len(prefix)) /= prefix) return

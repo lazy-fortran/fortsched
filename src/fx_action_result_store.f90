@@ -3,6 +3,11 @@ module fx_action_result_store
         c_null_char
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_hash, only: sha256_string
+    use fortstd_status, only: status_t
+    use fortstd_system, only: file_t, file_info_t, file_info, file_remove, &
+        name_rename, random_name, time_now, KIND_FILE
+    use fx_action_files
+    use fx_store_files, only: store_set_durable
     use fx_cache_key, only: cache_digest
     use fx_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_CORRUPT, &
         IMMUTABLE_MISSING
@@ -33,7 +38,6 @@ module fx_action_result_store
     integer, parameter, public :: ACTION_RESULT_UNSUPPORTED = 7
 
     integer, parameter :: HASH_LEN = 64
-    integer, parameter :: RECORD_LIMIT = 512
 
     type, public :: action_result_store_t
         type(immutable_store_t) :: objects
@@ -119,129 +123,6 @@ module fx_action_result_store
             character(kind=c_char), intent(in) :: root(*)
             integer(c_long_long), value :: interval
         end function c_store_evict_due
-        subroutine c_set_touch_interval(seconds) &
-                bind(C, name='fx_action_result_set_touch_interval')
-            import :: c_long_long
-            integer(c_long_long), value :: seconds
-        end subroutine c_set_touch_interval
-        integer(c_int) function c_action_lock(root, action_id) &
-                bind(C, name='fx_action_result_lock')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: root(*), action_id(*)
-        end function c_action_lock
-        integer(c_int) function c_action_try_lock(root, action_id) &
-                bind(C, name='fx_action_result_try_lock')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: root(*), action_id(*)
-        end function c_action_try_lock
-        integer(c_int) function c_action_unlock(handle) &
-                bind(C, name='fx_action_result_unlock')
-            import c_int
-            integer(c_int), value :: handle
-        end function c_action_unlock
-        integer(c_int) function c_action_exists(root, action_id) &
-                bind(C, name='fx_action_result_exists')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: root(*), action_id(*)
-        end function c_action_exists
-        integer(c_int) function c_action_read(root, action_id, bytes, capacity, count) &
-                bind(C, name='fx_action_result_read')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: root(*), action_id(*)
-            character(kind=c_char), intent(out) :: bytes(*)
-            integer(c_int), value :: capacity
-            integer(c_int), intent(out) :: count
-        end function c_action_read
-        integer(c_int) function c_action_read_touch(root, action_id, bytes, &
-                capacity, count) bind(C, name='fx_action_result_read_touch')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: root(*), action_id(*)
-            character(kind=c_char), intent(out) :: bytes(*)
-            integer(c_int), value :: capacity
-            integer(c_int), intent(out) :: count
-        end function c_action_read_touch
-        integer(c_int) function c_action_write(root, action_id, bytes, count) &
-                bind(C, name='fx_action_result_write')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: root(*), action_id(*), bytes(*)
-            integer(c_int), value :: count
-        end function c_action_write
-        integer(c_int) function c_action_age(root, action_id, min_age) &
-                bind(C, name='fx_action_result_age')
-            import c_char, c_int, c_long_long
-            character(kind=c_char), intent(in) :: root(*), action_id(*)
-            integer(c_long_long), value :: min_age
-        end function c_action_age
-        integer(c_int) function c_action_remove(root, action_id) &
-                bind(C, name='fx_action_result_remove')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: root(*), action_id(*)
-        end function c_action_remove
-        integer(c_int) function c_file_mode(path, mode) &
-                bind(C, name='fx_action_result_file_mode')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-            integer(c_int), intent(out) :: mode
-        end function c_file_mode
-        integer(c_int) function c_temp_path(destination, output, capacity) &
-                bind(C, name='fx_action_result_temp_path')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: destination(*)
-            character(kind=c_char), intent(out) :: output(*)
-            integer(c_int), value :: capacity
-        end function c_temp_path
-        integer(c_int) function c_replace(source, destination) &
-                bind(C, name='fx_action_result_replace')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: source(*), destination(*)
-        end function c_replace
-        integer(c_int) function c_unlink(path) &
-                bind(C, name='fx_action_result_unlink')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_unlink
-        integer(c_int) function c_maintenance_begin(root) &
-                bind(C, name='fx_action_maintenance_begin')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: root(*)
-        end function c_maintenance_begin
-        integer(c_int) function c_maintenance_end(handle) &
-                bind(C, name='fx_action_maintenance_end')
-            import c_int
-            integer(c_int), value :: handle
-        end function c_maintenance_end
-        integer(c_int) function c_maintenance_due(root, interval) &
-                bind(C, name='fx_action_maintenance_due')
-            import c_char, c_int, c_long_long
-            character(kind=c_char), intent(in) :: root(*)
-            integer(c_long_long), value :: interval
-        end function c_maintenance_due
-        integer(c_int) function c_maintenance_load(root, shard, offset, &
-                last_scan, last_gc) bind(C, name='fx_action_maintenance_load')
-            import c_char, c_int, c_long_long
-            character(kind=c_char), intent(in) :: root(*)
-            integer(c_int), intent(out) :: shard
-            integer(c_long_long), intent(out) :: offset, last_scan, last_gc
-        end function c_maintenance_load
-        integer(c_int) function c_maintenance_save(root, shard, offset, &
-                last_scan, last_gc) bind(C, name='fx_action_maintenance_save')
-            import c_char, c_int, c_long_long
-            character(kind=c_char), intent(in) :: root(*)
-            integer(c_int), value :: shard
-            integer(c_long_long), value :: offset, last_scan, last_gc
-        end function c_maintenance_save
-        integer(c_int) function c_maintenance_next(root, shard, offset, &
-                budget, key) bind(C, name='fx_action_maintenance_next')
-            import c_char, c_int, c_long_long
-            character(kind=c_char), intent(in) :: root(*)
-            integer(c_int), intent(inout) :: shard, budget
-            integer(c_long_long), intent(inout) :: offset
-            character(kind=c_char), intent(out) :: key(*)
-        end function c_maintenance_next
-        integer(c_long_long) function c_maintenance_now() &
-                bind(C, name='fx_action_maintenance_now')
-            import c_long_long
-        end function c_maintenance_now
     end interface
 
 contains
@@ -282,17 +163,15 @@ contains
     subroutine action_result_file_mode(source_path, mode, ierr)
         character(len=*), intent(in) :: source_path
         integer, intent(out) :: mode, ierr
-        character(kind=c_char), allocatable :: c_path(:)
-        integer(c_int) :: c_mode, rc
+        type(file_info_t) :: info
+        type(status_t) :: status
 
         mode = 0
         ierr = ACTION_RESULT_INVALID
-        call to_c_text(source_path, c_path)
-        rc = c_file_mode(c_path, c_mode)
-        if (rc == 0_c_int) then
-            mode = int(c_mode)
-            ierr = ACTION_RESULT_OK
-        end if
+        call file_info(trim(source_path), info, status, follow=.false.)
+        if (.not. status%ok() .or. info%kind /= KIND_FILE) return
+        mode = iand(info%permissions, int(o'777'))
+        ierr = ACTION_RESULT_OK
     end subroutine action_result_file_mode
 
     subroutine action_result_publish(store, action_id, entries, result_id, ierr)
@@ -308,12 +187,10 @@ contains
         integer, intent(out) :: ierr
 
         character(len=HASH_LEN) :: key, current, ids(2), temporary_id
-        character(len=:), allocatable :: record, manifest
+        character(len=:), allocatable :: record, manifest, existing
         type(immutable_tree_entry_t), allocatable :: sorted_entries(:)
-        character(kind=c_char), allocatable :: c_root(:), c_key(:)
-        character(kind=c_char) :: existing(RECORD_LIMIT)
-        integer(c_int) :: lock, count, rc, unlock_rc
-        integer :: verify_status, parse_status
+        type(file_t) :: lock
+        integer :: code, verify_status, parse_status
 
         result_id = ''
         ierr = ACTION_RESULT_INVALID
@@ -335,25 +212,23 @@ contains
             return
         end if
 
-        call to_c_text(store%root_dir, c_root)
-        call to_c_text(key, c_key)
-        lock = c_action_lock(c_root, c_key)
-        if (lock < 0_c_int) then
+        call record_lock(store%root_dir, key, lock, code, wait=.true.)
+        if (code /= RECORD_OK) then
             ierr = ACTION_RESULT_IO_ERROR
             return
         end if
-        rc = c_action_read(c_root, c_key, existing, RECORD_LIMIT, count)
-        if (rc == 0_c_int) then
-            if (record_retired(existing, int(count), key)) rc = 1_c_int
+        call record_read(store%root_dir, key, existing, code, used=.false.)
+        if (code == RECORD_OK) then
+            if (existing == retired_record(key)) code = RECORD_MISSING
         end if
-        if (rc == 1_c_int) then
+        if (code == RECORD_MISSING) then
             record = action_result_bound_record(key, result_id)
-            call write_record(c_root, c_key, record, ierr)
-        else if (rc /= 0_c_int) then
+            call write_record(store, key, record, ierr)
+        else if (code /= RECORD_OK) then
             ierr = ACTION_RESULT_CORRUPT
         else
-            call action_result_record_parse(existing, int(count), key, current, &
-                ids, parse_status)
+            call action_result_record_parse(existing, key, current, ids, &
+                parse_status)
             if (parse_status == ACTION_RECORD_CONFLICT) then
                 ierr = ACTION_RESULT_QUARANTINED
             else if (parse_status /= ACTION_RECORD_BOUND) then
@@ -369,12 +244,12 @@ contains
                     ids(2) = temporary_id
                 end if
                 call action_result_conflict_encode(key, ids, record)
-                call write_record(c_root, c_key, record, ierr)
+                call write_record(store, key, record, ierr)
                 if (ierr == ACTION_RESULT_OK) ierr = ACTION_RESULT_CONFLICT
             end if
         end if
-        unlock_rc = c_action_unlock(lock)
-        if (unlock_rc /= 0_c_int) ierr = ACTION_RESULT_IO_ERROR
+        call record_unlock(lock, code)
+        if (code /= RECORD_OK) ierr = ACTION_RESULT_IO_ERROR
         if (ierr == ACTION_RESULT_OK) call maybe_maintain_after_publish(store)
     end subroutine action_result_publish
 
@@ -392,13 +267,6 @@ contains
         integer(int64), intent(in), optional :: max_bytes, grace_seconds, &
             interval_seconds, temp_age_seconds, max_age_seconds
         logical, intent(in), optional :: durable
-        interface
-            subroutine c_set_durable(on) bind(C, name='fx_store_set_durable')
-                import :: c_int
-                integer(c_int), value :: on
-            end subroutine c_set_durable
-        end interface
-
         if (present(max_bytes)) policy_max_bytes = max(0_int64, max_bytes)
         if (present(grace_seconds)) policy_grace = max(4_int64, grace_seconds)
         if (present(interval_seconds)) &
@@ -406,9 +274,8 @@ contains
         if (present(temp_age_seconds)) &
             policy_temp_age = max(policy_grace, temp_age_seconds)
         if (present(max_age_seconds)) policy_max_age = max(0_int64, max_age_seconds)
-        if (present(durable)) call c_set_durable(merge(1_c_int, 0_c_int, durable))
-        call c_set_touch_interval(int(min(300_int64, policy_grace / 4_int64), &
-            c_long_long))
+        if (present(durable)) call store_set_durable(durable)
+        call record_set_touch_interval(min(300_int64, policy_grace / 4_int64))
     end subroutine action_result_store_policy
 
     subroutine action_result_evict(store, stats, ierr, max_bytes)
@@ -522,65 +389,43 @@ contains
         integer, intent(out) :: ierr
         logical, intent(in) :: nonblocking
         character(len=HASH_LEN) :: bound, ids(2)
-        character(kind=c_char), allocatable :: c_root(:), c_key(:)
-        character(kind=c_char) :: bytes(RECORD_LIMIT)
-        integer(c_int) :: lock, count, rc, age, unlock_rc
-        integer :: parse_status
+        character(len=:), allocatable :: text
+        type(file_t) :: lock
+        integer :: code, parse_status
 
         retired = .false.
         ierr = ACTION_RESULT_INVALID
         if (.not. store%initialized .or. min_age_seconds < 0) return
         if (.not. immutable_id_valid(key)) return
-        call to_c_text(store%root_dir, c_root)
-        call to_c_text(key, c_key)
-        if (nonblocking) then
-            lock = c_action_try_lock(c_root, c_key)
-        else
-            lock = c_action_lock(c_root, c_key)
-        end if
-        if (lock == -2_c_int) then
+        call record_lock(store%root_dir, key, lock, code, wait=.not. nonblocking)
+        if (code == RECORD_BUSY) then
             ierr = ACTION_RESULT_OK
             return
         end if
-        if (lock < 0_c_int) then
-            ierr = ACTION_RESULT_IO_ERROR
-            return
+        ierr = ACTION_RESULT_IO_ERROR
+        if (code /= RECORD_OK) return
+        call record_read(store%root_dir, key, text, code, used=.false.)
+        if (code == RECORD_OK .and. text /= retired_record(key)) then
+            call action_result_record_parse(text, key, bound, ids, parse_status)
+            code = RECORD_ERROR
+            if (parse_status == ACTION_RECORD_CONFLICT .or. &
+                parse_status == ACTION_RECORD_BOUND) call record_age( &
+                store%root_dir, key, int(min_age_seconds, int64), code)
         end if
-        rc = c_action_read(c_root, c_key, bytes, RECORD_LIMIT, count)
-        if (rc == 1_c_int) then
+        select case (code)
+        case (RECORD_OK)
+            call record_remove(store%root_dir, key, code)
+            retired = code == RECORD_OK
+            if (retired) ierr = ACTION_RESULT_OK
+        case (RECORD_YOUNG)
+            ierr = ACTION_RESULT_OK
+        case (RECORD_MISSING)
             ierr = ACTION_RESULT_MISSING
-        else if (rc /= 0_c_int) then
+        case default
             ierr = ACTION_RESULT_CORRUPT
-        else
-            age = 0_c_int
-            if (.not. record_retired(bytes, int(count), key)) then
-                call action_result_record_parse(bytes, int(count), key, bound, &
-                    ids, parse_status)
-                if (parse_status /= ACTION_RECORD_CONFLICT .and. &
-                    parse_status /= ACTION_RECORD_BOUND) then
-                    age = -1_c_int
-                else
-                    age = c_action_age(c_root, c_key, &
-                        int(min_age_seconds, c_long_long))
-                end if
-            end if
-            if (age == 2_c_int) then
-                ierr = ACTION_RESULT_OK
-            else if (age == 1_c_int) then
-                ierr = ACTION_RESULT_MISSING
-            else if (age /= 0_c_int) then
-                ierr = ACTION_RESULT_CORRUPT
-            else
-                ierr = ACTION_RESULT_IO_ERROR
-                rc = c_action_remove(c_root, c_key)
-                if (rc == 0_c_int) then
-                    retired = .true.
-                    ierr = ACTION_RESULT_OK
-                end if
-            end if
-        end if
-        unlock_rc = c_action_unlock(lock)
-        if (unlock_rc /= 0_c_int) ierr = ACTION_RESULT_IO_ERROR
+        end select
+        call record_unlock(lock, code)
+        if (code /= RECORD_OK) ierr = ACTION_RESULT_IO_ERROR
     end subroutine retire_key_impl
 
     subroutine action_result_maintenance_tick(store, scanned, retired, deleted, &
@@ -597,11 +442,12 @@ contains
         integer(int64), intent(in), optional :: min_age_seconds, &
             pressure_bytes, gc_interval_seconds
         type(action_result_pressure_t), intent(out), optional :: pressure
-        integer(c_int) :: owner, shard, budget, status, end_status
-        integer(c_long_long) :: offset, last_scan, last_gc, now
-        character(kind=c_char) :: key_bytes(65)
+        type(file_t) :: owner
+        type(sweep_t) :: sweep
         character(len=HASH_LEN) :: key
-        integer :: scan_cap, delete_cap, object_cap, i, retire_status
+        integer(int64) :: now
+        integer :: budget, code
+        integer :: scan_cap, delete_cap, object_cap, retire_status
         integer :: objects_scanned, collected_status
         integer(int64) :: age_floor, byte_cap, gc_interval
         integer(int64) :: allocated_bytes, reclaimed_bytes
@@ -633,30 +479,21 @@ contains
             delete_cap > 4096 .or. object_cap < 0 .or. age_floor < 0 .or. &
             byte_cap < 0 .or. gc_interval < 0 .or. &
             age_floor > int(huge(0), int64)) return
-        owner = c_maintenance_begin(store%root_dir//c_null_char)
-        if (owner == -2_c_int) then
+        call sweep_begin(store%root_dir, owner, code)
+        if (code == RECORD_BUSY) then
             ierr = ACTION_RESULT_OK
             return
         end if
-        if (owner < 0_c_int) then
-            ierr = ACTION_RESULT_IO_ERROR
-            return
-        end if
         ierr = ACTION_RESULT_IO_ERROR
-        status = c_maintenance_load(store%root_dir//c_null_char, shard, &
-            offset, last_scan, last_gc)
-        if (status /= 0_c_int) goto 900
-        now = c_maintenance_now()
-        if (now < 0_c_long_long) goto 900
-        budget = int(scan_cap, c_int)
-        do while (budget > 0_c_int)
-            status = c_maintenance_next(store%root_dir//c_null_char, &
-                shard, offset, budget, key_bytes)
-            if (status < 0_c_int) goto 900
-            if (status == 0_c_int) exit
-            do i = 1, HASH_LEN
-                key(i:i) = key_bytes(i)
-            end do
+        if (code /= RECORD_OK) return
+        call sweep_load(store%root_dir, sweep, code)
+        if (code /= RECORD_OK) goto 900
+        now = time_now()/1000000000_int64
+        budget = scan_cap
+        do while (budget > 0)
+            call sweep_next(store%root_dir, sweep, budget, key, code)
+            if (code /= RECORD_OK) goto 900
+            if (len_trim(key) == 0) exit
             scanned = scanned + 1
             call retire_key_impl(store, key, int(age_floor), &
                 did_retire, retire_status, .true.)
@@ -665,11 +502,10 @@ contains
                 retire_status /= ACTION_RESULT_QUARANTINED) goto 900
             if (did_retire) retired = retired + 1
         end do
-        last_scan = now
-        status = c_maintenance_save(store%root_dir//c_null_char, shard, &
-            offset, last_scan, last_gc)
-        if (status /= 0_c_int) goto 900
-        if (now - last_gc >= int(gc_interval, c_long_long)) then
+        sweep%last_scan = now
+        call sweep_save(store%root_dir, sweep, code)
+        if (code /= RECORD_OK) goto 900
+        if (now - sweep%last_gc >= gc_interval) then
             call immutable_store_collect(store%objects, 1000000, delete_cap, &
                 age_floor, byte_cap, object_cap, objects_scanned, &
                 allocated_bytes, deleted, reclaimed_bytes, collected_status)
@@ -677,14 +513,13 @@ contains
             ! attempt before the outcome branches: a store whose lease epoch
             ! keeps moving never completes a collection, and re-walking it on
             ! every tick is the cost this throttle exists to bound.
-            last_gc = now
-            status = c_maintenance_save(store%root_dir//c_null_char, shard, &
-                offset, last_scan, last_gc)
-            if (status /= 0_c_int) goto 900
+            sweep%last_gc = now
+            call sweep_save(store%root_dir, sweep, code)
+            if (code /= RECORD_OK) goto 900
             if (present(pressure)) then
                 pressure%sampled = .true.
                 pressure%complete = collected_status == IMMUTABLE_OK
-                pressure%sampled_at = int(now, int64)
+                pressure%sampled_at = now
                 pressure%status = collected_status
                 pressure%objects = objects_scanned
                 pressure%allocated_bytes = allocated_bytes
@@ -697,8 +532,8 @@ contains
             if (collected_status /= IMMUTABLE_OK) goto 900
         end if
         ierr = ACTION_RESULT_OK
-900     end_status = c_maintenance_end(owner)
-        if (end_status /= 0_c_int) ierr = ACTION_RESULT_IO_ERROR
+900     call record_unlock(owner, code)
+        if (code /= RECORD_OK) ierr = ACTION_RESULT_IO_ERROR
     end subroutine action_result_maintenance_tick
 
     function retired_record(key) result(record)
@@ -708,22 +543,6 @@ contains
         record = 'FXACTION2'//achar(10)//trim(key)//achar(10)// &
             'RETIRED'//achar(10)
     end function retired_record
-
-    logical function record_retired(bytes, count, key)
-        character(kind=c_char), intent(in) :: bytes(:)
-        integer, intent(in) :: count
-        character(len=*), intent(in) :: key
-        character(len=:), allocatable :: marker
-        integer :: i
-
-        record_retired = .false.
-        marker = retired_record(key)
-        if (count /= len(marker)) return
-        do i = 1, count
-            if (bytes(i) /= marker(i:i)) return
-        end do
-        record_retired = .true.
-    end function record_retired
 
     subroutine action_result_publish_files(store, action_id, source_paths, &
             entries, result_id, ierr)
@@ -873,30 +692,25 @@ contains
         character(len=HASH_LEN), intent(out) :: result_id
         integer, intent(in) :: missing_status
         integer, intent(out) :: ierr
-        character(kind=c_char), allocatable :: c_root(:), c_key(:)
-        character(kind=c_char) :: record_bytes(RECORD_LIMIT)
+        character(len=:), allocatable :: text
         character(len=HASH_LEN) :: current, ids(2)
-        integer(c_int) :: count, rc
-        integer :: parse_status
+        integer :: code, parse_status
 
         result_id = ''
         ierr = ACTION_RESULT_INVALID
         if (.not. store%initialized) return
         if (.not. immutable_id_valid(key)) return
-        call to_c_text(store%root_dir, c_root)
-        call to_c_text(key, c_key)
-        rc = c_action_read_touch(c_root, c_key, record_bytes, RECORD_LIMIT, count)
-        if (rc /= 0_c_int) then
+        call record_read(store%root_dir, key, text, code, used=.true.)
+        if (code /= RECORD_OK) then
             ierr = missing_status
-            if (rc /= 1_c_int) ierr = ACTION_RESULT_CORRUPT
+            if (code /= RECORD_MISSING) ierr = ACTION_RESULT_CORRUPT
             return
         end if
-        if (record_retired(record_bytes, int(count), key)) then
+        if (text == retired_record(key)) then
             ierr = ACTION_RESULT_MISSING
             return
         end if
-        call action_result_record_parse(record_bytes, int(count), key, current, &
-            ids, parse_status)
+        call action_result_record_parse(text, key, current, ids, parse_status)
         if (parse_status == ACTION_RECORD_CONFLICT) then
             ierr = ACTION_RESULT_QUARANTINED
             return
@@ -972,44 +786,21 @@ contains
         character(len=HASH_LEN), intent(out) :: ids(2)
         integer, intent(out) :: ierr
         character(len=HASH_LEN) :: key, bound, parsed_ids(2)
-        character(kind=c_char), allocatable :: c_root(:), c_key(:)
-        character(kind=c_char) :: bytes(RECORD_LIMIT)
-        integer(c_int) :: lock, count, rc, unlock_rc, exists_rc
-        integer :: status
+        character(len=:), allocatable :: text
+        integer :: code, status
 
         ids = ''
         ierr = ACTION_RESULT_INVALID
         if (.not. store%initialized) return
         key = action_result_action_key(action_id)
-        call to_c_text(store%root_dir, c_root)
-        call to_c_text(key, c_key)
-        exists_rc = c_action_exists(c_root, c_key)
-        if (exists_rc == 1_c_int) then
-            ierr = ACTION_RESULT_MISSING
-            return
-        end if
-        if (exists_rc /= 0_c_int) then
-            ierr = ACTION_RESULT_CORRUPT
-            return
-        end if
-        lock = c_action_lock(c_root, c_key)
-        if (lock < 0_c_int) then
-            ierr = ACTION_RESULT_IO_ERROR
-            return
-        end if
-        rc = c_action_read(c_root, c_key, bytes, RECORD_LIMIT, count)
-        if (rc /= 0_c_int) then
-            unlock_rc = c_action_unlock(lock)
-            ierr = ACTION_RESULT_MISSING
-            return
-        end if
-        call action_result_record_parse(bytes, int(count), key, bound, &
-            parsed_ids, status)
-        unlock_rc = c_action_unlock(lock)
-        if (status /= ACTION_RECORD_CONFLICT) then
-            ierr = ACTION_RESULT_MISSING
-            return
-        end if
+        call record_read(store%root_dir, key, text, code, used=.false.)
+        ierr = ACTION_RESULT_MISSING
+        if (code == RECORD_MISSING) return
+        ierr = ACTION_RESULT_CORRUPT
+        if (code /= RECORD_OK) return
+        call action_result_record_parse(text, key, bound, parsed_ids, status)
+        ierr = ACTION_RESULT_MISSING
+        if (status /= ACTION_RECORD_CONFLICT) return
         ids = parsed_ids
         ierr = ACTION_RESULT_QUARANTINED
     end subroutine action_result_conflicts
@@ -1021,33 +812,24 @@ contains
         integer, intent(in) :: mode
         integer, intent(out) :: ierr
         logical :: cloned
-        character(len=4096) :: temporary
-        character(len=:), allocatable :: staging_path
-        character(kind=c_char), allocatable :: c_temp(:), c_destination(:)
-        integer(c_int) :: rc, cleanup
-        integer :: end_path
+        character(len=:), allocatable :: staging, unique
+        type(status_t) :: status, ending
 
         ierr = ACTION_RESULT_INVALID
         if (.not. store%initialized) return
-        call to_c_text(destination, c_destination)
-        rc = c_temp_path(c_destination, temporary, int(len(temporary), c_int))
-        if (rc /= 0_c_int) then
+        call random_name(unique, status)
+        if (.not. status%ok()) then
             ierr = ACTION_RESULT_IO_ERROR
             return
         end if
-        end_path = index(temporary, c_null_char)
-        if (end_path <= 1) then
-            ierr = ACTION_RESULT_IO_ERROR
-            return
-        end if
-        staging_path = temporary(:end_path - 1)
-        call to_c_text(staging_path, c_temp)
+        staging = destination(:index(destination, '/', back=.true.))// &
+            '.fx-result-'//unique
         ! Restored action outputs are rebuildable; their bytes and names need
         ! no fsync, which cost several directory syncs per restored object.
         call immutable_store_materialize_blob_ephemeral(store%objects, blob_id, &
-            staging_path, mode, IMMUTABLE_MATERIALIZE_AUTO, cloned, ierr)
+            staging, mode, IMMUTABLE_MATERIALIZE_AUTO, cloned, ierr)
         if (ierr /= IMMUTABLE_OK) then
-            cleanup = c_unlink(c_temp)
+            call file_remove(staging, ending)
             if (ierr == IMMUTABLE_CORRUPT) then
                 ierr = ACTION_RESULT_CORRUPT
             else if (ierr == IMMUTABLE_MISSING) then
@@ -1057,12 +839,11 @@ contains
             end if
             return
         end if
-        rc = c_replace(c_temp, c_destination)
-        if (rc /= 0_c_int) write (*,*) 'REPLACE', staging_path, &
-            trim(destination)
+        call name_rename(staging, trim(destination), status)
+        ierr = ACTION_RESULT_OK
+        if (status%ok()) return
+        call file_remove(staging, ending)
         ierr = ACTION_RESULT_IO_ERROR
-        if (rc == 0_c_int) ierr = ACTION_RESULT_OK
-        if (rc /= 0_c_int) cleanup = c_unlink(c_temp)
     end subroutine action_result_materialize_blob
 
     function action_result_action_key(action_id) result(key)
@@ -1131,35 +912,14 @@ contains
         ierr = ACTION_RESULT_OK
     end subroutine read_result_tree
 
-    subroutine write_record(c_root, c_key, record, ierr)
-        character(kind=c_char), intent(in) :: c_root(:), c_key(:)
-        character(len=*), intent(in) :: record
+    subroutine write_record(store, key, record, ierr)
+        type(action_result_store_t), intent(in) :: store
+        character(len=*), intent(in) :: key, record
         integer, intent(out) :: ierr
-        character(kind=c_char), allocatable :: bytes(:)
-        integer(c_int) :: rc
-        integer :: i
+        integer :: code
 
-        allocate(bytes(len(record)))
-        do i = 1, len(record)
-            bytes(i) = char(iachar(record(i:i)), kind=c_char)
-        end do
-        rc = c_action_write(c_root(1), c_key(1), bytes(1), &
-            int(len(record), c_int))
-        ierr = ACTION_RESULT_IO_ERROR
-        if (rc == 0_c_int) ierr = ACTION_RESULT_OK
+        call record_write(store%root_dir, key, record, code)
+        ierr = merge(ACTION_RESULT_OK, ACTION_RESULT_IO_ERROR, code == RECORD_OK)
     end subroutine write_record
-
-    subroutine to_c_text(text, c_text)
-        character(len=*), intent(in) :: text
-        character(kind=c_char), allocatable, intent(out) :: c_text(:)
-        integer :: i, n
-
-        n = len_trim(text)
-        allocate(c_text(n + 1))
-        do i = 1, n
-            c_text(i) = char(iachar(text(i:i)), kind=c_char)
-        end do
-        c_text(n + 1) = c_null_char
-    end subroutine to_c_text
 
 end module fx_action_result_store

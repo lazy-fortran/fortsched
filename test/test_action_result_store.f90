@@ -21,6 +21,9 @@ program test_action_result_store
         immutable_store_read_lease_acquire
     use fx_immutable_tree, only: immutable_store_verify_tree
     use fx_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_IO_ERROR
+    use fortstd_system, only: file_t
+    use fx_action_files, only: record_write, record_unlock, sweep_t, sweep_begin, &
+        sweep_load, sweep_save, RECORD_OK
     use fx_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_publish_files, &
         action_result_lookup, action_result_conflicts, &
@@ -51,37 +54,6 @@ program test_action_result_store
             import c_int
             integer(c_int), value :: status
         end subroutine exit_child
-        integer(c_int) function raw_action_write(root_dir, action_key, &
-                bytes, count) bind(C, name='fx_action_result_write')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: root_dir(*), action_key(*), &
-                bytes(*)
-            integer(c_int), value :: count
-        end function raw_action_write
-        integer(c_int) function maintenance_begin(root_dir) &
-                bind(C, name='fx_action_maintenance_begin')
-            import c_char, c_int
-            character(kind=c_char), intent(in) :: root_dir(*)
-        end function maintenance_begin
-        integer(c_int) function maintenance_end(handle) &
-                bind(C, name='fx_action_maintenance_end')
-            import c_int
-            integer(c_int), value :: handle
-        end function maintenance_end
-        integer(c_int) function maintenance_save(root_dir, shard, offset, &
-                last_scan, last_gc) bind(C, name='fx_action_maintenance_save')
-            import c_char, c_int, c_long_long
-            character(kind=c_char), intent(in) :: root_dir(*)
-            integer(c_int), value :: shard
-            integer(c_long_long), value :: offset, last_scan, last_gc
-        end function maintenance_save
-        integer(c_int) function maintenance_load(root_dir, shard, offset, &
-                last_scan, last_gc) bind(C, name='fx_action_maintenance_load')
-            import c_char, c_int, c_long_long
-            character(kind=c_char), intent(in) :: root_dir(*)
-            integer(c_int), intent(out) :: shard
-            integer(c_long_long), intent(out) :: offset, last_scan, last_gc
-        end function maintenance_load
     end interface
 
     type(test_suite_t) :: suite
@@ -148,7 +120,9 @@ contains
         character(len=:), allocatable :: marker
         integer :: status, scanned, retired, deleted, total_retired, i, unit
         integer :: hot_shard
-        integer(c_int) :: owner, child, child_status, waited, reader_child
+        type(file_t) :: owner
+        type(sweep_t) :: sweep
+        integer(c_int) :: child, child_status, waited, reader_child
         logical :: exists
 
         call action_result_store_init(maintained, &
@@ -183,8 +157,8 @@ contains
         call test_assert_equal_int(suite, ACTION_RESULT_OK, status, &
             'hot lookup refreshes binding age')
 
-        owner = maintenance_begin(trim(maintained%root_dir)//c_null_char)
-        call test_assert(suite, owner >= 0_c_int, 'first owner admits')
+        call sweep_begin(maintained%root_dir, owner, status)
+        call test_assert_equal_int(suite, RECORD_OK, status, 'first owner admits')
         call action_result_maintenance_tick(maintained, scanned, retired, &
             deleted, status, max_scan=2, gc_interval_seconds=huge(0_c_long_long), &
             pressure=pressure)
@@ -195,10 +169,8 @@ contains
         call test_assert(suite, .not. pressure%sampled .and. &
             .not. pressure%complete .and. pressure%sampled_at == 0_c_long_long, &
             'busy owner reports no invented CAS sample')
-        if (owner >= 0_c_int) then
-            status = maintenance_end(owner)
-            call test_assert_equal_int(suite, 0, status, 'first owner releases')
-        end if
+        call record_unlock(owner, status)
+        call test_assert_equal_int(suite, RECORD_OK, status, 'first owner releases')
         call action_result_maintenance_tick(maintained, scanned, retired, &
             deleted, status, max_scan=2, gc_interval_seconds=huge(0_c_long_long))
         call test_assert_equal_int(suite, ACTION_RESULT_OK, status, &
@@ -234,9 +206,7 @@ contains
         crash_key = action_result_action_key('maintenance-crash')
         marker = 'FXACTION2'//achar(10)//trim(crash_key)//achar(10)// &
             'RETIRED'//achar(10)
-        status = raw_action_write(trim(reopened%root_dir)//c_null_char, &
-            trim(crash_key)//c_null_char, marker//c_null_char, &
-            int(len(marker), c_int))
+        call record_write(reopened%root_dir, crash_key, marker, status)
         call test_assert_equal_int(suite, 0, status, &
             'interrupted retirement marker is durable')
         path = trim(reopened%root_dir)//'/actions/sha256/'// &
@@ -278,9 +248,8 @@ contains
         read(hot_key(1:2), '(z2)', iostat=status) hot_shard
         call test_assert_equal_int(suite, 0, status, &
             'hot action shard decodes')
-        status = maintenance_save(trim(reopened%root_dir)//c_null_char, &
-            int(hot_shard, c_int), 0_c_long_long, 0_c_long_long, &
-            0_c_long_long)
+        sweep%shard = hot_shard
+        call sweep_save(reopened%root_dir, sweep, status)
         call test_assert_equal_int(suite, 0, status, &
             'scanner is positioned at busy publisher shard')
         call action_result_maintenance_tick(reopened, scanned, retired, &
@@ -486,8 +455,7 @@ contains
         character(len=512) :: path
         character(len=64) :: result_id
         integer :: status, scanned, retired, deleted, unit
-        integer(c_int) :: shard
-        integer(c_long_long) :: offset, last_scan, last_gc
+        type(sweep_t) :: sweep
 
         call action_result_store_init(throttled, trim(root)//'/gc-throttle', &
             status)
@@ -519,10 +487,9 @@ contains
             'incomplete collection reports its defect')
         call test_assert(suite, pressure%sampled .and. .not. pressure%complete, &
             'incomplete collection is attempted and incomplete')
-        status = maintenance_load(trim(throttled%root_dir)//c_null_char, &
-            shard, offset, last_scan, last_gc)
+        call sweep_load(throttled%root_dir, sweep, status)
         call test_assert_equal_int(suite, 0, status, 'throttle cursor reads')
-        call test_assert(suite, last_gc > 0_c_long_long, &
+        call test_assert(suite, sweep%last_gc > 0_c_long_long, &
             'attempted collection advances the GC throttle')
 
         call action_result_maintenance_tick(throttled, scanned, retired, &
@@ -617,8 +584,7 @@ contains
         key = action_result_action_key('retire-crash-action')
         marker = 'FXACTION2'//achar(10)//trim(key)//achar(10)// &
             'RETIRED'//achar(10)
-        status = raw_action_write(trim(store%root_dir)//c_null_char, &
-            trim(key)//c_null_char, marker//c_null_char, int(len(marker), c_int))
+        call record_write(store%root_dir, key, marker, status)
         call test_assert_equal_int(suite, 0, status, &
             'simulated crash leaves durable retired marker')
         call action_result_store_init(reopened, trim(root)//'/store/v2', status)
@@ -645,8 +611,7 @@ contains
         key = action_result_action_key('retire-rebind-action')
         marker = 'FXACTION2'//achar(10)//trim(key)//achar(10)// &
             'RETIRED'//achar(10)
-        status = raw_action_write(trim(store%root_dir)//c_null_char, &
-            trim(key)//c_null_char, marker//c_null_char, int(len(marker), c_int))
+        call record_write(store%root_dir, key, marker, status)
         call test_assert_equal_int(suite, 0, status, &
             'second interrupted retirement marker is durable')
         call action_result_publish_files(reopened, 'retire-rebind-action', &
