@@ -12,7 +12,7 @@ auto-executables = true
 library = true
 
 [dependencies]
-fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "f62abe74bc6363009fe37c782a0e8dc4c507e279" }
+fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "3976edc68dadd33e9f91423abbd62d7ad615d487" }
 fortmcp = { git = "https://github.com/lazy-fortran/fortmcp.git", rev = "48af2d32ada0e65566654a9d4472cd5ee6366cef" }
 
 [dev-dependencies]

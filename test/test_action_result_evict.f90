@@ -14,7 +14,8 @@ program test_action_result_evict
     use fx_test_time, only: set_mtime, unix_time
     use fx_test_fs, only: fx_test_mkdir_p, fx_test_remove_tree, fx_test_temp_root
     use fx_immutable_store, only: immutable_tree_entry_t, &
-        immutable_store_blob_path, immutable_store_tree_path
+        immutable_store_blob_path, immutable_store_tree_path, IMMUTABLE_TREE
+    use fx_immutable_tree, only: immutable_store_put_tree
     use fx_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_publish_files, &
         action_result_lookup, action_result_action_key, action_result_evict, &
@@ -91,6 +92,8 @@ program test_action_result_evict
     call test_grace_and_pins()
     call test_stale_and_dangling()
     call test_max_age()
+    call test_reused_records()
+    call test_nested_and_leased()
     call test_non_durable()
     call test_deferred_maintenance()
 
@@ -166,6 +169,132 @@ contains
         call expect_hit(21, .false., 'record unused beyond the age limit goes')
         call expect_hit(22, .true., 'record used within the age limit stays')
     end subroutine test_max_age
+
+    subroutine test_reused_records()
+        !! A record that was used again goes after those that never were, but
+        !! neither the age limit nor the cap spares it because of them.
+        type(action_result_store_t) :: fresh
+        character(len=64) :: b, t
+        integer(c_long_long), parameter :: DAY = 86400
+        type(status_t) :: removed
+        integer :: local_err, i
+
+        call action_result_store_init(fresh, trim(root)//'/reused/v2', local_err)
+        store = fresh
+        do i = 51, 54
+            call publish(i, 'reused-'//achar(48 + i - 50), b, t)
+        end do
+        call mark_reused(51)
+        call mark_reused(52)
+        call age_action(51, now - 40 * DAY)
+        call age_action(52, now - 3 * DAY)
+        call age_action(53, now - 2 * DAY)
+        ! 54 stays within the grace period
+        call action_result_store_policy(max_age_seconds=30_int64 * 86400_int64)
+        call action_result_evict(store, stats, local_err, max_bytes=215000_int64)
+        call action_result_store_policy(max_age_seconds=0_int64)
+        call test_assert_equal_int(suite, ACTION_RESULT_OK, local_err, 'run succeeds')
+        call test_assert(suite, stats%actions == 4 .and. stats%actions_retired == 2, &
+            'the overdue and the unused record go')
+        call test_assert(suite, stats%bytes_after == kept_bytes(), &
+            'the reported bytes are on the disk')
+        call expect_hit(53, .false., 'an older reused record outlasts an unused one')
+        call expect_hit(52, .true., 'a reused record stays while the rest fits')
+        call expect_hit(51, .false., 'the age limit holds for reused records')
+        inquire (file=record_path(51)//'.hot', exist=exists)
+        call test_assert(suite, .not. exists, 'the mark goes with the record')
+        call age_action(52, now - 3 * DAY)
+        call action_result_evict(store, stats, local_err, max_bytes=80000_int64)
+        call expect_hit(52, .false., 'the cap also holds for reused records')
+        call expect_hit(54, .true., 'a recent record stays')
+        ! as if its publication were not finished
+        call file_remove(record_path(54), removed)
+        call action_result_evict(store, stats, local_err, max_bytes=1_int64)
+        inquire (file=immutable_store_blob_path(store%objects, b), exist=exists)
+        call test_assert(suite, exists .and. stats%actions == 0, &
+            'a recent object stays without a record')
+    end subroutine test_reused_records
+
+    integer(int64) function kept_bytes()
+        !! What `du` counts for the objects.
+        integer :: unit, ios, blocks
+        character(len=512) :: name
+        name = trim(root)//'/du.txt'
+        call execute_command_line('cd '''//trim(store%root_dir)// &
+            ''' && find blobs trees -type f -exec du -k {} + | awk ''{s+=$1} END {print s}'' > '''// &
+            trim(name)//'''')
+        blocks = -1
+        open (newunit=unit, file=trim(name), status='old')
+        read (unit, *, iostat=ios) blocks
+        close (unit)
+        kept_bytes = 1024_int64 * blocks
+    end function kept_bytes
+
+    subroutine test_nested_and_leased()
+        !! Objects below a tree in a tree are needed too, also by a lease in the
+        !! compact form, and an unreadable list of leases stops everything.
+        type(action_result_store_t) :: fresh
+        type(immutable_tree_entry_t) :: entry(1)
+        character(len=64) :: b, t, outer, free_blob, free_tree
+        integer :: local_err, unit, attempt
+
+        call action_result_store_init(fresh, trim(root)//'/nested/v2', local_err)
+        store = fresh
+        call publish(61, 'nested', b, t)
+        call publish(62, 'free', free_blob, free_tree)
+        entry(1)%path = 'folder'
+        entry(1)%role = 'subtree'
+        entry(1)%mode = 493
+        entry(1)%kind = IMMUTABLE_TREE
+        entry(1)%object_id = t
+        call immutable_store_put_tree(store%objects, entry, outer, local_err)
+        call test_assert_equal_int(suite, 0, local_err, 'a tree with a tree')
+        call age_action(61, now - 172800_c_long_long)
+        call age_action(62, now - 172800_c_long_long)
+        local_err = set_mtime(immutable_store_tree_path(store%objects, outer), &
+            now - 172800_c_long_long)
+        do attempt = 1, 2
+            local_err = fx_test_remove_tree(trim(store%root_dir)//'/.fx-metadata/leases')
+            if (attempt == 1) then
+                local_err = fx_test_mkdir_p(trim(store%root_dir)//'/.fx-metadata/leases')
+            else
+                open (newunit=unit, file=trim(store%root_dir)//'/.fx-metadata/leases', &
+                    status='replace', action='write')
+                write (unit, '(a)') 'fxleases3|7'
+                write (unit, '(a)') 'G|R||generation-owner|start-1|generation|tree'
+                write (unit, '(a)') 'O|'//outer
+                write (unit, '(a)') 'G|R||fx-publisher|start-1|publication|tree'
+                write (unit, '(a)') 'O|'//free_tree
+                close (unit)
+            end if
+            call action_result_evict(store, stats, local_err, max_bytes=1_int64)
+            inquire (file=immutable_store_blob_path(store%objects, free_blob), exist=exists)
+            if (attempt == 1) then
+                call test_assert(suite, local_err /= ACTION_RESULT_OK .and. exists .and. &
+                    stats%actions_retired == 0, 'unreadable leases stop the run')
+            else
+                call test_assert(suite, local_err == ACTION_RESULT_OK .and. .not. exists, &
+                    'an object without a lease goes')
+            end if
+        end do
+        inquire (file=immutable_store_blob_path(store%objects, b), exist=exists)
+        call test_assert(suite, exists, 'a lease keeps what is below a nested tree')
+    end subroutine test_nested_and_leased
+
+    subroutine mark_reused(i)
+        integer, intent(in) :: i
+        integer :: unit
+        open (newunit=unit, file=record_path(i)//'.hot', status='new')
+        close (unit)
+    end subroutine mark_reused
+
+    function record_path(i) result(path)
+        integer, intent(in) :: i
+        character(len=:), allocatable :: path
+        character(len=64) :: key
+        key = action_result_action_key(key_name(i))
+        path = trim(store%root_dir)//'/actions/sha256/'//key(1:2)//'/'//key
+    end function record_path
 
     subroutine test_non_durable()
         !! Without fsync barriers a publication is still read back whole.
