@@ -1,8 +1,69 @@
-! Batched blob publication: one durability barrier set per batch, names only
-! after the payload barrier, exact bytes, and rejection of changed inputs.
+module sync_order
+    !! Takes the place of the system calls that make files permanent and rename
+    !! them, and notes their order. Nothing is made permanent, or it fails if
+    !! the test wants that.
+    use, intrinsic :: iso_c_binding, only: c_int, c_ptr
+    implicit none
+    private
+    public :: sync_order_start
+
+    integer, public, save :: disk_syncs = 0, file_syncs = 0, names_given = 0
+    !! Names given before anything was made permanent.
+    integer, public, save :: names_too_early = 0
+    logical, save :: fails = .false.
+
+    interface
+        integer(c_int) function c_rename(from, to) bind(C, name='rename')
+            import :: c_int, c_ptr
+            type(c_ptr), value :: from, to
+        end function c_rename
+    end interface
+
+contains
+
+    subroutine sync_order_start(failing)
+        logical, intent(in) :: failing
+
+        disk_syncs = 0
+        file_syncs = 0
+        names_given = 0
+        names_too_early = 0
+        fails = failing
+    end subroutine sync_order_start
+
+    integer(c_int) function syncfs(fd) bind(C, name='syncfs')
+        integer(c_int), value :: fd
+
+        disk_syncs = disk_syncs + 1
+        syncfs = merge(-1_c_int, 0_c_int, fails .or. fd < 0)
+    end function syncfs
+
+    integer(c_int) function fsync(fd) bind(C, name='fsync')
+        integer(c_int), value :: fd
+
+        file_syncs = file_syncs + 1
+        fsync = merge(-1_c_int, 0_c_int, fails .or. fd < 0)
+    end function fsync
+
+    !! The names of the store are absolute, so the folders do not matter.
+    integer(c_int) function renameat(from_folder, from, to_folder, to) bind(C, name='renameat')
+        integer(c_int), value :: from_folder, to_folder
+        type(c_ptr), value :: from, to
+
+        names_given = names_given + 1
+        if (disk_syncs + file_syncs == 0) names_too_early = names_too_early + 1
+        renameat = c_rename(from, to)
+        if (from_folder == to_folder) return
+        renameat = -1
+    end function renameat
+
+end module sync_order
+
+! Storing many blobs at once: how often something is made permanent and that
+! names come after it, right content, and refusal of changed inputs.
 program test_immutable_batch
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_ptr, c_null_char, &
-        c_associated
+    use, intrinsic :: iso_c_binding, only: c_char, c_null_char
+    use fortstd_system, only: system_can, CAN_SYNC_DISK
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_suite_summary, test_suite_exit
     use fx_proc, only: proc_pid
@@ -17,76 +78,9 @@ program test_immutable_batch
     use fx_immutable_batch, only: immutable_batch_t, immutable_batch_begin, &
         immutable_batch_put_file, immutable_batch_commit, immutable_batch_end, &
         immutable_batch_covers
+    use sync_order, only: sync_order_start, disk_syncs, file_syncs, names_given, &
+        names_too_early
     implicit none
-    interface
-        function obs_begin(root) bind(C, name='fx_test_sync_batch_begin') &
-                result(handle)
-            import :: c_char, c_ptr
-            character(kind=c_char), intent(in) :: root(*)
-            type(c_ptr) :: handle
-        end function obs_begin
-        integer(c_int) function obs_deferred(handle) &
-                bind(C, name='fx_test_sync_batch_deferred')
-            import :: c_int, c_ptr
-            type(c_ptr), value :: handle
-        end function obs_deferred
-        integer(c_int) function obs_open(path) &
-                bind(C, name='fx_test_sync_batch_open_file')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function obs_open
-        function obs_stage(handle, blob_path, input) &
-                bind(C, name='fx_test_sync_batch_stage') result(capture)
-            import :: c_char, c_int, c_ptr
-            type(c_ptr), value :: handle
-            character(kind=c_char), intent(in) :: blob_path(*)
-            integer(c_int), value :: input
-            type(c_ptr) :: capture
-        end function obs_stage
-        integer(c_int) function obs_write(capture, bytes, count) &
-                bind(C, name='fx_test_sync_batch_write')
-            import :: c_char, c_int, c_ptr
-            type(c_ptr), value :: capture
-            character(kind=c_char), intent(in) :: bytes(*)
-            integer(c_int), value :: count
-        end function obs_write
-        integer(c_int) function obs_stage_end(handle, capture, input, id, ok) &
-                bind(C, name='fx_test_sync_batch_stage_end')
-            import :: c_char, c_int, c_ptr
-            type(c_ptr), value :: handle, capture
-            integer(c_int), value :: input, ok
-            character(kind=c_char), intent(in) :: id(*)
-        end function obs_stage_end
-        integer(c_int) function obs_commit(handle, retained) &
-                bind(C, name='fx_test_sync_batch_commit')
-            import :: c_int, c_ptr
-            type(c_ptr), value :: handle
-            integer(c_int), intent(out) :: retained(*)
-        end function obs_commit
-        subroutine obs_end(handle) bind(C, name='fx_test_sync_batch_end')
-            import :: c_ptr
-            type(c_ptr), value :: handle
-        end subroutine obs_end
-        integer(c_int) function obs_close(fd) bind(C, name='fx_test_sync_owned_close')
-            import :: c_int
-            integer(c_int), value :: fd
-        end function obs_close
-        subroutine obs_reset(fail) bind(C, name='fx_test_sync_reset')
-            import :: c_int
-            integer(c_int), value :: fail
-        end subroutine obs_reset
-        integer(c_int) function obs_syncs() bind(C, name='fx_test_sync_calls')
-            import :: c_int
-        end function obs_syncs
-        integer(c_int) function obs_links() bind(C, name='fx_test_sync_links')
-            import :: c_int
-        end function obs_links
-        integer(c_int) function obs_early_links() &
-                bind(C, name='fx_test_sync_early_links')
-            import :: c_int
-        end function obs_early_links
-    end interface
-
     type(test_suite_t) :: suite
     character(len=512) :: root
     character(len=512, kind=c_char) :: scratch
@@ -129,80 +123,53 @@ contains
         text = label//' payload '//trim(number)//repeat('x', 3 * i)
     end function payload
 
-    !! Stage n payloads through the observed implementation and commit.
-    subroutine observed_batch(store, label, n, fail, syncs, links, early, rc)
+    !! Stores n blobs in one batch.
+    subroutine observed_batch(store, label, n, failing, code)
         type(immutable_store_t), intent(in) :: store
         character(len=*), intent(in) :: label
         integer, intent(in) :: n
-        integer(c_int), intent(in) :: fail
-        integer, intent(out) :: syncs, links, early, rc
-        character(len=:), allocatable :: text
-        character(len=64) :: id
+        logical, intent(in) :: failing
+        integer, intent(out) :: code
+        type(immutable_batch_t) :: batch
         character(len=512) :: source
-        integer(c_int) :: retained(n), fd, status
-        type(c_ptr) :: batch, capture
         integer :: i
 
-        call obs_reset(fail)
-        batch = obs_begin(trim(store%root_dir)//c_null_char)
-        rc = -10
-        if (.not. c_associated(batch)) return
+        call sync_order_start(failing=.false.)
+        call immutable_batch_begin(store, batch, code)
         do i = 1, n
-            text = payload(label, i)
-            id = sha256_string(text)
+            if (code /= IMMUTABLE_OK) return
             write (source, '(a,a,i0)') trim(root), '/input-', i
-            call write_text(trim(source), text)
-            fd = obs_open(trim(source)//c_null_char)
-            capture = obs_stage(batch, immutable_store_blob_path(store, id)// &
-                c_null_char, fd)
-            status = -20
-            if (c_associated(capture)) then
-                status = obs_write(capture, text, int(len(text), c_int))
-                status = obs_stage_end(batch, capture, fd, id//c_null_char, 1_c_int)
-            end if
-            ierr = obs_close(fd)
-            if (status /= 0_c_int) then
-                rc = int(status)
-                call obs_end(batch)
-                return
-            end if
+            call write_text(trim(source), payload(label, i))
+            call immutable_batch_put_file(store, batch, trim(source), &
+                sha256_string(payload(label, i)), code)
         end do
-        if (obs_deferred(batch) == 0_c_int) then
-            ! Eager platforms publish per object; record and skip the bound.
-            rc = 1
-            call obs_end(batch)
-            return
-        end if
-        rc = int(obs_commit(batch, retained))
-        call obs_end(batch)
-        syncs = int(obs_syncs())
-        links = int(obs_links())
-        early = int(obs_early_links())
+        call test_assert_equal_int(suite, 0, names_given, 'no name before the commit')
+        ! new folders of the store are made permanent too, which is not counted
+        if (system_can(CAN_SYNC_DISK)) call sync_order_start(failing)
+        call immutable_batch_commit(store, batch, code)
+        call immutable_batch_end(batch)
     end subroutine observed_batch
 
     subroutine check_barrier_count()
         type(immutable_store_t) :: store
-        integer :: syncs_small, syncs_large, links, early, rc, status, i
+        integer :: code, status, i
 
         call immutable_store_init(store, trim(root)//'/count-store', ierr)
         call test_assert(suite, ierr == IMMUTABLE_OK, 'count store initializes')
-        call observed_batch(store, 'small', 4, 0_c_int, syncs_small, links, early, rc)
-        if (rc == 1) then
-            call test_assert(suite, .true., &
-                'eager platform: per-object synchronized publication')
-            return
+        call observed_batch(store, 'small', 4, .false., code)
+        call test_assert_equal_int(suite, IMMUTABLE_OK, code, 'small batch commits')
+        call test_assert_equal_int(suite, 0, names_too_early, 'content is permanent before its name')
+        call observed_batch(store, 'large', 96, .false., code)
+        call test_assert_equal_int(suite, IMMUTABLE_OK, code, 'large batch commits')
+        call test_assert_equal_int(suite, 96, names_given, 'every blob gets its name once')
+        call test_assert_equal_int(suite, 0, names_too_early, 'content is permanent before its name')
+        if (system_can(CAN_SYNC_DISK)) then
+            call test_assert_equal_int(suite, 2, disk_syncs, &
+                'the disk is made permanent once for the content and once for the names')
+            call test_assert_equal_int(suite, 0, file_syncs, 'no file by itself')
+        else
+            call test_assert(suite, file_syncs >= 96, 'every file is made permanent')
         end if
-        call test_assert_equal_int(suite, 0, rc, 'small batch commits')
-        call test_assert_equal_int(suite, 0, early, 'no name before payload barrier')
-        call observed_batch(store, 'large', 96, 0_c_int, syncs_large, links, early, rc)
-        call test_assert_equal_int(suite, 0, rc, 'large batch commits')
-        call test_assert_equal_int(suite, 96, links, 'every large payload is linked')
-        call test_assert_equal_int(suite, 0, early, &
-            'large batch links no name before its payload barrier')
-        call test_assert_equal_int(suite, syncs_small, syncs_large, &
-            'barrier count is independent of the blob count')
-        call test_assert_equal_int(suite, 2, syncs_large, &
-            'a batch costs one payload and one name barrier')
         do i = 1, 96
             call immutable_store_verify_blob(store, &
                 sha256_string(payload('large', i)), status)
@@ -213,18 +180,15 @@ contains
 
     subroutine check_failed_barrier()
         type(immutable_store_t) :: store
-        integer :: syncs, links, early, rc, status
+        integer :: code, status
 
+        if (.not. system_can(CAN_SYNC_DISK)) return
         call immutable_store_init(store, trim(root)//'/failed-store', ierr)
-        call observed_batch(store, 'failed', 8, 1_c_int, syncs, links, early, rc)
-        if (rc == 1) return
-        call test_assert(suite, rc /= 0, 'failed payload barrier fails the commit')
-        call test_assert_equal_int(suite, 0, links, &
-            'failed payload barrier publishes no name')
-        call immutable_store_verify_blob(store, &
-            sha256_string(payload('failed', 1)), status)
-        call test_assert(suite, status /= IMMUTABLE_OK, &
-            'blob of a failed batch is absent')
+        call observed_batch(store, 'failed', 8, .true., code)
+        call sync_order_start(failing=.false.)
+        call test_assert(suite, code /= IMMUTABLE_OK, 'the commit fails if the disk does')
+        call immutable_store_verify_blob(store, sha256_string(payload('failed', 1)), status)
+        call test_assert(suite, status /= IMMUTABLE_OK, 'and gives no name')
     end subroutine check_failed_barrier
 
     subroutine check_public_batch()
@@ -234,15 +198,8 @@ contains
         character(len=64) :: ids(3), tree_id
         character(len=512) :: path
         integer :: i, status
-        type(c_ptr) :: probe
-        logical :: deferred
 
         call immutable_store_init(store, trim(root)//'/public-store', ierr)
-        ! Deferred batches (Linux, syncfs) publish at commit; eager ones
-        ! publish each object at once.
-        probe = obs_begin(trim(store%root_dir)//c_null_char)
-        deferred = obs_deferred(probe) /= 0_c_int
-        call obs_end(probe)
         call immutable_batch_begin(store, batch, ierr)
         call test_assert(suite, ierr == IMMUTABLE_OK, 'batch begins')
         do i = 1, 3
@@ -259,8 +216,7 @@ contains
         call test_assert(suite, status == IMMUTABLE_INVALID, &
             'bytes that differ from the expected id are rejected')
         call immutable_store_verify_blob(store, ids(1), status)
-        call test_assert(suite, (status /= IMMUTABLE_OK) .eqv. deferred, &
-            'a staged blob is visible before commit only in an eager batch')
+        call test_assert(suite, status /= IMMUTABLE_OK, 'a blob is not there before the commit')
         call test_assert(suite, .not. immutable_batch_covers(batch, ids(1)), &
             'uncommitted batch vouches for nothing')
         call immutable_batch_commit(store, batch, status)
@@ -290,8 +246,7 @@ contains
         call immutable_batch_end(batch)
         call immutable_store_verify_blob(store, sha256_string('abandoned payload'), &
             status)
-        call test_assert(suite, (status /= IMMUTABLE_OK) .eqv. deferred, &
-            'an abandoned batch publishes only what an eager batch published')
+        call test_assert(suite, status /= IMMUTABLE_OK, 'a batch without commit stores nothing')
     end subroutine check_public_batch
 
 end program test_immutable_batch

@@ -19,10 +19,10 @@ module fx_test_process
                 bind(C, name='fx_test_fsync_calls')
             import :: c_long
         end function test_fsync_calls
-        integer(c_int) function c_hold_fsync(held, ready, release) &
+        integer(c_int) function c_hold_fsync(ready, release) &
                 bind(C, name='fx_test_hold_fsync')
             import :: c_char, c_int
-            character(kind=c_char), intent(in) :: held(*), ready(*), release(*)
+            character(kind=c_char), intent(in) :: ready(*), release(*)
         end function c_hold_fsync
         integer(c_int) function c_spawn(bytes, offsets, count, pid) &
                 bind(C, name='fx_test_process_spawn')
@@ -95,10 +95,10 @@ module fx_test_process
 
 contains
 
-    integer function test_hold_fsync(held, ready, release) result(ierr)
-        character(len=*), intent(in) :: held, ready, release
-        ierr = int(c_hold_fsync(trim(held)//c_null_char, &
-            trim(ready)//c_null_char, trim(release)//c_null_char))
+    integer function test_hold_fsync(ready, release) result(ierr)
+        !! The next sync of a read-only file creates `ready` and waits for `release`.
+        character(len=*), intent(in) :: ready, release
+        ierr = int(c_hold_fsync(trim(ready)//c_null_char, trim(release)//c_null_char))
     end function test_hold_fsync
 
     subroutine test_process_spawn(arguments, pid, ierr)

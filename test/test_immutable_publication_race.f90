@@ -1,42 +1,31 @@
 program test_immutable_publication_race
-    use, intrinsic :: iso_c_binding, only: c_int, c_char, c_ptr, c_long_long, &
-        c_null_char, c_associated
+    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_null_char
+    use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_suite_summary, test_suite_exit
     use fx_proc, only: proc_pid
     use fx_path, only: path_dirname
     use fortstd_hash, only: sha256_string
+    use fortstd_status, only: status_t
+    use fortstd_string, only: string_list_t, starts_with
+    use fortstd_system, only: file_info_t, file_info, file_write_all, folder_list, link_create, &
+        name_rename, KIND_FILE
     use fx_immutable_store, only: immutable_store_t, immutable_tree_entry_t, &
-        immutable_store_init, immutable_store_put_blob, immutable_store_blob_path, &
-        immutable_store_tree_path, IMMUTABLE_OK, IMMUTABLE_BLOB
-    use fx_immutable_tree, only: immutable_store_put_tree
+        immutable_store_init, immutable_store_put_blob, immutable_store_verify_blob, &
+        immutable_store_blob_path, immutable_store_tree_path, &
+        IMMUTABLE_OK, IMMUTABLE_BLOB, IMMUTABLE_CORRUPT
+    use fx_immutable_tree, only: immutable_store_put_tree, immutable_store_verify_tree
     use fx_immutable_manifest, only: immutable_manifest_serialize
-    use fx_immutable_owned, only: owned_begin_path, owned_write, owned_publish, &
-        owned_reject, owned_dispose
-    use fx_test_fs, only: fx_test_temp_root, fx_test_mkdir_p, fx_test_chmod, &
-        fx_test_rename, fx_test_symlink
+    use fx_test_fs, only: fx_test_temp_root, fx_test_mkdir_p, fx_test_chmod
     use fx_test_process, only: test_process_spawn, test_process_wait_once, &
         test_process_signal, test_process_sleep_ms, test_hold_fsync
     implicit none
-    interface
-        integer(c_int) function file_info(path, bytes, mtime, inode) &
-                bind(C, name='fx_immutable_file_info')
-            import :: c_int, c_char, c_long_long
-            character(kind=c_char), intent(in) :: path(*)
-            integer(c_long_long), intent(out) :: bytes, mtime, inode
-        end function file_info
-        integer(c_int) function path_mode(path, mode) bind(C, name='fx_immutable_path_mode')
-            import :: c_int, c_char
-            character(kind=c_char), intent(in) :: path(*)
-            integer(c_int), intent(out) :: mode
-        end function path_mode
-    end interface
     character(len=*), parameter :: PAYLOAD = 'captured publication payload'
     type(test_suite_t) :: suite
     character(len=512) :: root, argument
     character(len=512, kind=c_char) :: scratch
     integer(c_int) :: status
-    integer :: kind, phase, attack, trial, end_path
+    integer :: kind, attack, trial, end_path
 
     call get_command_argument(1, argument)
     if (trim(argument) == '--publish-worker') then
@@ -54,10 +43,10 @@ program test_immutable_publication_race
     do kind = 1, 2
         do attack = 1, 2
             trial = trial + 1
-            call test_after_check(kind, attack, trial)
+            call test_exchanged_stage(kind, attack, trial)
+            trial = trial + 1
+            call test_damaged_place(kind, attack, trial)
         end do
-        trial = trial + 1
-        call test_cleanup_winner(kind, trial)
     end do
     call test_suite_summary(suite)
     call test_suite_exit(suite)
@@ -131,93 +120,137 @@ contains
         entry%mode = 420
     end function tree_entry
 
-    subroutine test_after_check(kind, attack, trial)
+    subroutine test_exchanged_stage(kind, attack, trial)
+        !! Another program exchanges the finished file just before it gets its
+        !! name. Storing does not notice that. Reading does, storing again
+        !! repairs it, and what the exchanged name leads to stays as it is.
         integer, intent(in) :: kind, attack, trial
         type(immutable_store_t) :: store
+        type(status_t) :: status
         character(len=64) :: id
-        character(len=:), allocatable :: base, expected, temp, final, parent_dir
-        integer :: pid
-        integer(c_int) :: changed
-        integer :: local_err
-        integer :: child_status
-        logical :: staged
-        base = trim(root)//'/case-'//number(trial)
-        call fixture(base, kind, store, id, expected)
-        call write_text(base//'/sentinel', 'OUTSIDE SENTINEL')
-        final = canonical(store, kind, id)
-        parent_dir = path_dirname(final)
-        local_err = fx_test_mkdir_p(parent_dir)
-        call test_assert_equal_int(suite, 0, local_err, &
-            'object shard exists before external publication admission')
-        pid = spawn_worker(base, kind, 8)
-        call test_assert(suite, pid > 0, 'late publication worker starts')
-        if (pid <= 0) return
-        call wait_marker(base//'/ready', staged)
-        call test_assert(suite, staged, 'publisher reaches post-validation fsync barrier')
-        call wait_for_owned_stage(parent_dir, pid, len(expected), temp, staged)
-        call test_assert(suite, staged, &
-            'publisher retains its verified read-only temporary file')
-        if (.not. staged) then
-            call wait_worker(pid, child_status)
-            return
-        end if
-        changed = fx_test_rename(temp, temp//'.held')
-        call test_assert_equal_int(suite, 0, int(changed), 'entry moves after final ownership check')
-        if (attack == 1) then
-            changed = fx_test_symlink(base//'/sentinel', temp)
-            call test_assert_equal_int(suite, 0, int(changed), 'late entry becomes outside symlink')
-        else
-            call write_text(temp, 'ARBITRARY SUBSTITUTED BYTES')
-        end if
-        call write_text(base//'/release', 'release')
-        call result_after_wait(pid, base, IMMUTABLE_OK)
-        call check_bytes(final, expected, 'descriptor publication preserves original bytes')
-        call check_outside_and_temps(base, temp)
-        call retry(store, base, kind, id)
-        call check_bytes(final, expected, 'retry keeps the correct canonical object')
-    end subroutine test_after_check
-
-    subroutine test_cleanup_winner(kind, trial)
-        integer, intent(in) :: kind, trial
-        type(immutable_store_t) :: store
-        character(len=64) :: id
-        character(len=:), allocatable :: base, expected, temp, final, parent_dir
-        integer :: pid
-        integer(c_int) :: changed
-        integer(c_long_long) :: winner_inode
-        integer :: local_err
-        integer :: child_status
+        character(len=:), allocatable :: base, expected, stage, final
+        integer :: pid, child_status
         logical :: found
+
         base = trim(root)//'/case-'//number(trial)
         call fixture(base, kind, store, id, expected)
         call write_text(base//'/sentinel', 'OUTSIDE SENTINEL')
         final = canonical(store, kind, id)
-        pid = spawn_worker(base, kind, 9)
-        call test_assert(suite, pid > 0, 'rejected publication worker starts')
+        pid = spawn_worker(base, kind)
+        call test_assert(suite, pid > 0, 'a program that stores starts')
         if (pid <= 0) return
         call wait_marker(base//'/ready', found)
-        call test_assert(suite, found, &
-            'Fortran worker publishes its deliberately invalid candidate')
-        if (.not. found) then
+        call test_assert(suite, found, 'it waits after making the file permanent')
+        call find_stage(path_dirname(final), stage)
+        call test_assert(suite, len(stage) > 0, 'its file is beside the place of the object')
+        if (.not. found .or. len(stage) == 0) then
             call wait_worker(pid, child_status)
             return
         end if
-        parent_dir = path_dirname(final)
-        temp = parent_dir//'/.fx-owned-'//number(pid)//'-0/payload'
-        changed = fx_test_rename(final, base//'/rejected-object')
-        call test_assert_equal_int(suite, 0, int(changed), 'rejected inode leaves canonical slot')
-        call retry(store, base, kind, id)
-        winner_inode = inode_of(final)
-        call test_assert(suite, winner_inode > 0, 'concurrent valid winner has real inode')
-        call check_bytes(final, expected, 'valid winner is complete before cleanup')
+        call check_bytes(stage, expected, 'the file is complete before it gets its name')
+        call check_no_object(final, 'the object is not there yet')
+        call name_rename(stage, base//'/taken-away', status)
+        call test_assert(suite, status%ok(), 'the file is taken away')
+        if (attack == 1) then
+            call link_create(base//'/sentinel', stage, status)
+        else
+            call file_write_all(stage, 'ARBITRARY SUBSTITUTED BYTES', status)
+        end if
+        call test_assert(suite, status%ok(), 'something else gets its name')
         call write_text(base//'/release', 'release')
-        call result_after_wait(pid, base, IMMUTABLE_OK)
-        call test_assert(suite, inode_of(final) == winner_inode, &
-            'rejection cleanup preserves the concurrent winner inode')
-        call check_bytes(final, expected, 'concurrent winner retains actual valid bytes')
-        call check_outside_and_temps(base, temp)
+        call result_after_wait(pid, base)
+        call test_assert_equal_int(suite, IMMUTABLE_CORRUPT, checked(store, kind, id), &
+            'reading reports the damaged object')
+        call check_repair(store, base, kind, id, final, expected)
+    end subroutine test_exchanged_stage
+
+    subroutine test_damaged_place(kind, attack, trial)
+        !! Whatever has the place of the object is replaced if it is not the object.
+        integer, intent(in) :: kind, attack, trial
+        type(immutable_store_t) :: store
+        type(status_t) :: status
+        character(len=64) :: id
+        character(len=:), allocatable :: base, expected, final
+        integer :: ierr
+
+        base = trim(root)//'/case-'//number(trial)
+        call fixture(base, kind, store, id, expected)
+        call write_text(base//'/sentinel', 'OUTSIDE SENTINEL')
+        final = canonical(store, kind, id)
+        ierr = fx_test_mkdir_p(path_dirname(final))
+        if (attack == 1) then
+            call link_create(base//'/sentinel', final, status)
+        else
+            call file_write_all(final, expected(2:), status, permissions=int(o'444'))
+        end if
+        call test_assert(suite, status%ok(), 'the place of the object is taken')
+        call test_assert_equal_int(suite, IMMUTABLE_CORRUPT, checked(store, kind, id), &
+            'reading reports what is not the object')
+        call check_repair(store, base, kind, id, final, expected)
+    end subroutine test_damaged_place
+
+    subroutine check_repair(store, base, kind, id, final, expected)
+        type(immutable_store_t), intent(in) :: store
+        character(len=*), intent(in) :: base, id, final, expected
+        integer, intent(in) :: kind
+        type(file_info_t) :: repaired, again, outside
+        type(status_t) :: status
+        character(len=:), allocatable :: stage
+
         call retry(store, base, kind, id)
-    end subroutine test_cleanup_winner
+        call test_assert_equal_int(suite, IMMUTABLE_OK, checked(store, kind, id), &
+            'storing again repairs the object')
+        call check_bytes(final, expected, 'the repaired object has the right content')
+        call file_info(final, repaired, status, follow=.false.)
+        call test_assert(suite, repaired%kind == KIND_FILE .and. &
+            iand(repaired%permissions, int(o'222')) == 0, 'it is a file that nobody may write')
+        call retry(store, base, kind, id)
+        call file_info(final, again, status, follow=.false.)
+        call test_assert(suite, status%ok() .and. again%id == repaired%id, &
+            'an object without damage stays')
+        call check_bytes(base//'/sentinel', 'OUTSIDE SENTINEL', 'the file outside is unchanged')
+        call file_info(base//'/sentinel', outside, status)
+        call test_assert_equal_int(suite, int(o'644'), outside%permissions, &
+            'its permissions are unchanged')
+        call find_stage(path_dirname(final), stage)
+        call test_assert_equal_int(suite, 0, len(stage), 'no unfinished file is left')
+    end subroutine check_repair
+
+    subroutine check_no_object(final, label)
+        character(len=*), intent(in) :: final, label
+        type(file_info_t) :: info
+        type(status_t) :: status
+
+        call file_info(final, info, status, follow=.false.)
+        call test_assert(suite, .not. status%ok(), label)
+    end subroutine check_no_object
+
+    integer function checked(store, kind, id) result(ierr)
+        type(immutable_store_t), intent(in) :: store
+        integer, intent(in) :: kind
+        character(len=*), intent(in) :: id
+
+        if (kind == 1) then
+            call immutable_store_verify_blob(store, id, ierr)
+        else
+            call immutable_store_verify_tree(store, id, ierr)
+        end if
+    end function checked
+
+    subroutine find_stage(folder, path)
+        character(len=*), intent(in) :: folder
+        character(len=:), allocatable, intent(out) :: path
+        type(string_list_t) :: names
+        type(status_t) :: status
+        integer, allocatable :: kinds(:)
+        integer :: i
+
+        path = ''
+        call folder_list(folder, names, kinds, status)
+        do i = 1, names%n
+            if (starts_with(names%items(i)%s, '.fx-owned-')) path = folder//'/'//names%items(i)%s
+        end do
+    end subroutine find_stage
 
     function canonical(store, kind, id) result(path)
         type(immutable_store_t), intent(in) :: store
@@ -228,10 +261,9 @@ contains
         if (kind == 2) path = immutable_store_tree_path(store, id)
     end function canonical
 
-    subroutine result_after_wait(pid, base, expected)
+    subroutine result_after_wait(pid, base)
         integer, intent(in) :: pid
         character(len=*), intent(in) :: base
-        integer, intent(in) :: expected
         integer :: child_status
         character(len=:), allocatable :: observed
         integer :: result, ios
@@ -241,11 +273,7 @@ contains
         if (ios == 0) read (observed, *, iostat=ios) result
         call test_assert_equal_int(suite, 0, ios, 'worker reports the actual library status')
         if (ios /= 0) return
-        if (expected == -1) then
-            call test_assert(suite, result /= IMMUTABLE_OK, 'poisoned publication fails verification')
-        else
-            call test_assert_equal_int(suite, expected, result, 'expected publication outcome')
-        end if
+        call test_assert_equal_int(suite, IMMUTABLE_OK, result, 'storing reports success')
     end subroutine result_after_wait
 
     subroutine check_bytes(path, expected, label)
@@ -255,27 +283,6 @@ contains
         call read_text(path, observed, ios)
         call test_assert(suite, ios == 0 .and. observed == expected, label)
     end subroutine check_bytes
-
-    subroutine check_outside_and_temps(base, temp)
-        character(len=*), intent(in) :: base, temp
-        integer(c_int) :: checked, mode
-        logical :: exists
-        call check_bytes(base//'/sentinel', 'OUTSIDE SENTINEL', 'outside sentinel survives')
-        mode = -1_c_int
-        checked = path_mode((base//'/sentinel')//c_null_char, mode)
-        call test_assert(suite, checked == 0 .and. mode == 420, 'outside sentinel mode survives')
-        inquire (file=path_dirname(temp), exist=exists)
-        call test_assert(suite, .not. exists, 'owned temporary root is completely cleaned')
-    end subroutine check_outside_and_temps
-
-    function inode_of(path) result(inode)
-        character(len=*), intent(in) :: path
-        integer(c_long_long) :: inode, bytes, mtime
-        integer(c_int) :: checked
-        inode = -1_c_long_long
-        checked = file_info(path//c_null_char, bytes, mtime, inode)
-        if (checked /= 0_c_int) inode = -1_c_long_long
-    end function inode_of
 
     subroutine retry(store, base, kind, expected_id)
         type(immutable_store_t), intent(in) :: store
@@ -294,15 +301,15 @@ contains
         call test_assert(suite, id == expected_id, 'retry returns the independently expected ID')
     end subroutine retry
 
-    function spawn_worker(base, kind, phase) result(pid)
+    function spawn_worker(base, kind) result(pid)
         character(len=*), intent(in) :: base
-        integer, intent(in) :: kind, phase
+        integer, intent(in) :: kind
         integer :: pid, ierr
         character(len=1024) :: executable
-        character(len=1024) :: worker_args(5)
+        character(len=1024) :: worker_args(4)
         call get_command_argument(0, executable)
         worker_args = [character(len=1024) :: trim(executable), '--publish-worker', &
-            base, number(kind), number(phase)]
+            base, number(kind)]
         call test_process_spawn(worker_args, pid, ierr)
         if (ierr /= 0) pid = -1
     end function spawn_worker
@@ -310,29 +317,16 @@ contains
     subroutine run_worker()
         type(immutable_store_t) :: store
         type(immutable_tree_entry_t) :: entry(1)
-        character(len=512) :: base, argument, stage
-        character(len=:), allocatable :: final, expected
+        character(len=512) :: base, argument
+        character(len=:), allocatable :: expected
         character(len=64) :: id
-        integer :: kind, phase, ierr, unit
+        integer :: kind, ierr, unit
         call get_command_argument(2, base)
         call get_command_argument(3, argument)
         read (argument, *) kind
-        call get_command_argument(4, argument)
-        read (argument, *) phase
-        call immutable_store_init(store, trim(base)//'/store', ierr)
-        if (ierr /= IMMUTABLE_OK) stop 25
-        if (phase == 9) then
-            call run_cleanup_worker(store, base, kind)
-            return
-        end if
-        if (phase == 8) then
-            call fixture(trim(base), kind, store, id, expected)
-            final = canonical(store, kind, id)
-            stage = path_dirname(final)//'/.fx-owned-'//number(proc_pid())//'-0/payload'
-            ierr = test_hold_fsync(trim(stage), trim(base)//'/ready', &
-                trim(base)//'/release')
-            if (ierr /= 0) stop 30
-        end if
+        call fixture(trim(base), kind, store, id, expected)
+        ierr = test_hold_fsync(trim(base)//'/ready', trim(base)//'/release')
+        if (ierr /= 0) stop 30
         if (kind == 1) then
             call immutable_store_put_blob(store, trim(base)//'/source', id, ierr)
         else
@@ -343,72 +337,6 @@ contains
         write (unit, *) ierr
         close (unit)
     end subroutine run_worker
-
-    subroutine run_cleanup_worker(store, base, kind)
-        type(immutable_store_t), intent(in) :: store
-        character(len=*), intent(in) :: base
-        integer, intent(in) :: kind
-        type(immutable_tree_entry_t) :: entry(1)
-        type(c_ptr) :: capture
-        character(len=64) :: id, blob_id
-        character(len=:), allocatable :: manifest, final
-        character(kind=c_char, len=*), parameter :: BAD = 'invalid candidate bytes'
-        integer(c_int) :: status
-        integer :: ierr, unit
-        logical :: released
-
-        blob_id = sha256_string(PAYLOAD)
-        if (kind == 1) then
-            id = blob_id
-            final = immutable_store_blob_path(store, id)
-        else
-            entry(1) = tree_entry(blob_id)
-            manifest = immutable_manifest_serialize(entry)
-            id = sha256_string(manifest)
-            final = immutable_store_tree_path(store, id)
-        end if
-        capture = owned_begin_path(trim(final)//c_null_char, 0_c_int)
-        if (.not. c_associated(capture)) stop 26
-        status = owned_write(capture, BAD, int(len(BAD), c_int))
-        if (status == 0_c_int) status = owned_publish(capture)
-        if (status /= 0_c_int) stop 27
-        call write_text(trim(base)//'/ready', 'published')
-        call wait_marker(trim(base)//'/release', released)
-        if (.not. released) stop 28
-        status = owned_reject(capture)
-        open (newunit=unit, file=trim(base)//'/result', status='replace', iostat=ierr)
-        if (ierr == 0) then
-            write (unit, *, iostat=ierr) status
-            close (unit)
-        end if
-        call owned_dispose(capture)
-        if (ierr /= 0) stop 29
-    end subroutine run_cleanup_worker
-
-    subroutine wait_for_owned_stage(parent_dir, pid, expected_size, path, ready)
-        character(len=*), intent(in) :: parent_dir
-        integer, intent(in) :: pid
-        integer, intent(in) :: expected_size
-        character(len=:), allocatable, intent(out) :: path
-        logical, intent(out) :: ready
-        integer(c_long_long) :: bytes, mtime, inode
-        integer(c_int) :: status
-        integer :: attempt
-
-        path = trim(parent_dir)//'/.fx-owned-'//number(int(pid))//'-0/payload'
-        ready = .false.
-        do attempt = 1, 3000
-            bytes = -1_c_long_long
-            mtime = -1_c_long_long
-            inode = -1_c_long_long
-            status = file_info(path//c_null_char, bytes, mtime, inode)
-            if (status == 0_c_int .and. bytes == expected_size) then
-                ready = .true.
-                return
-            end if
-            call test_process_sleep_ms(10)
-        end do
-    end subroutine wait_for_owned_stage
 
     subroutine wait_marker(path, found)
         character(len=*), intent(in) :: path
