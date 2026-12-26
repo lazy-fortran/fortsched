@@ -17,7 +17,7 @@ program test_immutable_leases
     use fx_test_process, only: test_process_spawn, test_process_wait_once, &
         test_process_signal, test_process_clock_ms, test_process_sleep_ms
     use fx_test_fs, only: fx_test_rename, fx_test_remove_tree, fx_test_mkdir_p
-    use fx_immutable_gc, only: immutable_store_collect
+    use fx_store_evict, only: store_evict, evict_limits_t, evict_stats_t, EVICT_OK
     implicit none
 
     type(test_suite_t) :: suite
@@ -90,7 +90,7 @@ program test_immutable_leases
     call immutable_store_root_set(store, 'owner_a', 'start_1', 'result', &
         kinds, ids, ierr, epoch1)
     call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, 'root owner A registers')
-    orphan_snapshot = trim(root)//'/.fx-metadata/.leases.999999.999999.1'
+    orphan_snapshot = trim(root)//'/.fx-metadata/leases.tmp-0123456789abcdef'
     retained_metadata_file = trim(root)//'/.fx-metadata/.leases.keep'
     open(newunit=fixture_unit, file=trim(orphan_snapshot), status='replace', &
         action='write', iostat=ierr)
@@ -231,8 +231,8 @@ contains
         type(immutable_store_t) :: misplaced
         character(len=:), allocatable :: project
         character(len=64) :: empty_ids(1)
-        integer :: rc, scanned, deleted
-        integer(int64) :: allocated_bytes, reclaimed_bytes
+        type(evict_stats_t) :: stats
+        integer :: rc
         logical :: metadata_exists
 
         project = trim(root)//'/ordinary-project'
@@ -248,11 +248,9 @@ contains
         inquire(file=project//'/.fx-metadata', exist=metadata_exists)
         call test_assert(suite, .not. metadata_exists, &
             'rejected lease writes no project metadata')
-        call immutable_store_collect(misplaced, 8, 1, 0_int64, 0_int64, 0, &
-            scanned, allocated_bytes, deleted, reclaimed_bytes, rc)
-        call test_assert_equal_int(suite, IMMUTABLE_INVALID, rc, &
-            'non-store collection is rejected')
-        call test_assert_equal_int(suite, 0, deleted, 'non-store deletes nothing')
+        call store_evict(project, evict_limits_t(most=-1_int64), stats, rc)
+        call test_assert(suite, rc /= EVICT_OK, 'non-store collection is rejected')
+        call test_assert_equal_int(suite, 0, int(stats%objects_removed), 'non-store deletes nothing')
         inquire(file=project//'/.fx-metadata', exist=metadata_exists)
         call test_assert(suite, .not. metadata_exists, &
             'rejected collection writes no project metadata')
@@ -325,7 +323,7 @@ contains
             'corrupt snapshot replaces the cached inode atomically')
         if (local_err /= 0) return
         call immutable_store_graph_read_lease_acquire(cache_store, 'cache_owner', &
-            'cache_start', 'corrupt replacement', graph_lease, local_err)
+            'cache_start', 'corrupt', graph_lease, local_err)
         call test_assert_equal_int(s, IMMUTABLE_IO_ERROR, local_err, &
             'corrupt replacement is rejected instead of served from cache')
     end subroutine test_snapshot_cache_replacement

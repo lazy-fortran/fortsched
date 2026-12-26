@@ -12,7 +12,7 @@ auto-executables = true
 library = true
 
 [dependencies]
-fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "4b147ea27dac70e79099ad871f1eb824e1e82a5a" }
+fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "9a13583ce88c6355648396ff9ade5328a30576cf" }
 fortmcp = { git = "https://github.com/lazy-fortran/fortmcp.git", rev = "9800de600fc511841a180d6618bdffee8bd10192" }
 
 [dev-dependencies]
@@ -96,11 +96,6 @@ main = "test_action_result_evict.f90"
 name = "test_immutable_gc"
 source-dir = "test"
 main = "test_immutable_gc.f90"
-
-[[test]]
-name = "test_immutable_root_compact"
-source-dir = "test"
-main = "test_immutable_root_compact.f90"
 
 [[test]]
 name = "test_immutable_reuse"

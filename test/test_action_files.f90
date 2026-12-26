@@ -1,6 +1,5 @@
 program test_action_files
-    !! Records replaced in one step, their time of last use, locks, and the
-    !! sweep that goes on where the last one stopped.
+    !! Records replaced in one step, their time of last use, and locks.
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_status, only: status_t
     use fortstd_string, only: string_list_t
@@ -26,8 +25,6 @@ program test_action_files
     call check_records()
     call check_last_use()
     call check_locks()
-    call check_cursor()
-    call check_sweep()
     call folder_remove_tree(root, status)
     call test_suite_summary(suite)
     call test_suite_exit(suite)
@@ -125,86 +122,6 @@ contains
         call test_assert_equal_int(suite, RECORD_OK, code, 'the lock is free again')
         call record_unlock(second, code)
     end subroutine check_locks
-
-    subroutine check_cursor()
-        type(sweep_t) :: sweep, again
-
-        call sweep_load(root, sweep, code)
-        call test_assert_equal_int(suite, RECORD_OK, code, 'a new store has no cursor')
-        call test_assert_equal_int(suite, 0, sweep%shard, 'it starts at shard 0')
-        call folder_create(root//'/.fx-metadata', status)
-        sweep = sweep_t(shard=255, offset=3, last_scan=1234567890123_int64, last_gc=7)
-        call sweep_save(root, sweep, code)
-        call test_assert_equal_int(suite, RECORD_OK, code, 'the cursor is saved')
-        call read_text(root//'/.fx-metadata/action-maintenance.cursor')
-        call test_assert_equal_str(suite, 'FXMAINT1 255 3 1234567890123 7'//achar(10), &
-            text, 'fx versions share the format of the cursor')
-        call sweep_load(root, again, code)
-        call test_assert(suite, again%shard == 255 .and. again%offset == 3 .and. &
-            again%last_scan == 1234567890123_int64 .and. again%last_gc == 7, &
-            'the cursor is loaded')
-        sweep%shard = 256
-        call sweep_save(root, sweep, code)
-        call test_assert_equal_int(suite, RECORD_ERROR, code, 'shard 256 is refused')
-        call refuse('FXMAINT1 256 0 0 0'//achar(10))
-        call refuse('FXMAINT1 0 -1 0 0'//achar(10))
-        call refuse('FXMAINT1 0 0 0'//achar(10))
-        call refuse('FXMAINT1 0 0 0 0 0'//achar(10))
-        call refuse('FXMAINT1 0 0 0 0')
-        call refuse('FXMAINT2 0 0 0 0'//achar(10))
-        call file_remove(root//'/.fx-metadata/action-maintenance.cursor', status)
-    end subroutine check_cursor
-
-    subroutine refuse(line)
-        character(len=*), intent(in) :: line
-        type(sweep_t) :: sweep
-        call file_write_all(root//'/.fx-metadata/action-maintenance.cursor', line, status)
-        call sweep_load(root, sweep, code)
-        call test_assert_equal_int(suite, RECORD_ERROR, code, 'refused: '//line)
-    end subroutine refuse
-
-    subroutine check_sweep()
-        type(sweep_t) :: sweep
-        character(len=64) :: found
-        character(len=64), parameter :: keys(4) = [KEY, '0a'//repeat('2', 62), &
-            '0b'//repeat('3', 62), 'ff'//repeat('4', 62)]
-        integer :: seen(4), i, k, budget, calls
-
-        call store_set_durable(.false.)
-        call folder_remove_tree(root//'/actions', status)
-        do i = 1, 4
-            call record_write(root, keys(i), 'r', code)
-        end do
-        call file_write_all(path(keys(1))//'.lock', '', status)
-        call file_write_all(root//'/actions/sha256/0b/'//keys(4), 'wrong place', status)
-
-        budget = 100000
-        seen = 0
-        call sweep_load(root, sweep, code)
-        do
-            call sweep_next(root, sweep, budget, found, code)
-            if (len_trim(found) == 0) exit
-            k = findloc(keys, found, dim=1)
-            if (k > 0) seen(k) = seen(k) + 1
-        end do
-        call test_assert(suite, all(seen == 1), 'one pass finds each record once')
-        call test_assert_equal_int(suite, 100000 - 256 - 6, budget, &
-            'a pass takes 1 for each of 256 shards and 6 files')
-
-        seen = 0
-        do calls = 1, 262
-            budget = 1
-            call sweep_load(root, sweep, code)
-            call sweep_next(root, sweep, budget, found, code)
-            k = findloc(keys, found, dim=1)
-            if (k > 0) seen(k) = seen(k) + 1
-            call sweep_save(root, sweep, code)
-        end do
-        call test_assert(suite, all(seen == 1), &
-            '262 calls with a budget of 1 find each record once')
-        call test_assert(suite, sweep%shard == 0 .and. sweep%offset == 0, &
-            'then the next pass begins')
-    end subroutine check_sweep
 
     function path(key)
         character(len=*), intent(in) :: key

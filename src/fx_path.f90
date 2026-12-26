@@ -156,7 +156,7 @@ contains
     pure recursive subroutine path_normalize_into(p, res)
         character(len=*), intent(in) :: p
         character(len=:), allocatable, intent(out) :: res
-        character(len=256) :: stack(256)
+        character(len=256) :: stack(0:256)
         integer :: n_stack
         logical :: is_abs
         integer :: i, start, seg_end
@@ -169,6 +169,7 @@ contains
 
         is_abs = p(1:1) == '/'
         n_stack = 0
+        stack(0) = '..'
         i = 1
 
         do
@@ -196,7 +197,7 @@ contains
             if (trim(seg) == '.' .or. len_trim(seg) == 0) then
                 cycle
             else if (trim(seg) == '..') then
-                if (n_stack > 0 .and. trim(stack(n_stack)) /= '..') then
+                if (stack(n_stack) /= '..') then
                     n_stack = n_stack - 1
                 else if (.not. is_abs) then
                     n_stack = n_stack + 1
