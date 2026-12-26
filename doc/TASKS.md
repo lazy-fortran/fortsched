@@ -32,10 +32,11 @@ output PATH          *  sorted
 **The key of a task is the SHA-256 of exactly these bytes.** Everything that may change the result is in
 them. A task is itself a value of the store, and its key is its name.
 
-- `system` names the instruction set and the system calls that the program uses.
+- `system` names the instruction set and the system calls that the program uses. `x86_64-linux` is the first version of
+  x86-64, without AVX. Newer ones get names of their own, such as `x86_64-v3-linux`.
 - `folder` is the working folder. It is created if no file lies in it.
 - The first argument is the path of the program in the map, like other paths. It is passed to the program
-  unchanged.
+  unchanged. No argument and no variable holds a zero byte.
 - `variable` lines are the whole environment. Standard input is empty.
 - `MODE` is `x` for an executable file and `-` for all others. Links are resolved before the task is written.
   All folders above a file exist.
@@ -67,7 +68,7 @@ file MODE HASH N PATH  *  sorted by path
 ```
 
 The files are those found at the `output` paths. An output that does not exist is left out. A link counts as the file
-that it points to and is left out if that lies outside the root.
+that it points to and is left out if that is a folder or lies outside the root. A file that lies in two outputs appears once.
 Time and memory are not in the result. Two runs of the same task with the same answer therefore give the same bytes.
 
 ## Messages
@@ -149,8 +150,9 @@ result N                 only after `ended result`: size of the result
 ```
 
 - `limit` is followed by `wall`, `processor`, `memory` or `written`. Such a task may run again with larger limits.
-- `failure` means that the worker could not run the task, for instance because a value is missing.
-  The text is for people. The task goes to another worker.
+  When all programs of a job wait for each other, the worker may report `wall` at once.
+- `failure` means that the worker could not run the task, for instance because a value is missing or the program
+  cannot be started. The text is for people. The task goes to another worker, and after three failures to none.
 
 The answer is `ok`, also for a report that arrives twice or after the end of the claim. A second result
 with other bytes is kept beside the first, and the task is marked as not repeatable.
