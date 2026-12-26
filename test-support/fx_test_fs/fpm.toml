@@ -11,4 +11,4 @@ type = "static"
 library = false
 
 [dependencies]
-fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "9a13583ce88c6355648396ff9ade5328a30576cf" }
+fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "22083b07080f76f6e5799c140a67d3f323c1af1e" }
