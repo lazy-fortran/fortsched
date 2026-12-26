@@ -1,17 +1,13 @@
 module fx_immutable_store
     use, intrinsic :: iso_c_binding, only: c_char, c_int, c_long_long, c_size_t, &
-        c_null_char, c_ptr, c_associated
+        c_null_char
     use, intrinsic :: iso_fortran_env, only: int64
-    use fx_path, only: path_normalize_into
-    use fortstd_hash, only: sha256_stream_init, sha256_stream_update, sha256_stream_final, &
-        sha256_stream_release, sha256_stream_t
     use fortstd_status, only: status_t
-    use fortstd_system, only: file_remove, system_process_id
-    use fx_immutable_owned, only: owned_open_store, owned_open_verified, &
-        owned_close, owned_begin_path, owned_dispose, owned_materialize_blob, &
-        owned_begin_path_ephemeral, owned_materialize_blob_ephemeral, &
-        owned_file_info, owned_fd, owned_hash_fd, owned_freshen, &
-        owned_copy_source, owned_publish, owned_reject
+    use fortstd_system, only: file_t, file_info_t, file_close, file_open, &
+        name_resolve, system_process_id, OPEN_READ
+    use fx_store_files, only: store_durable, store_folder
+    use fx_store_objects, only: file_hash, object_check, object_folder, object_info, &
+        object_path, object_put_file, object_renew, object_restore, restore_begin, restore_end
     use fx_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_IO_ERROR, &
         IMMUTABLE_INVALID, IMMUTABLE_MISSING, IMMUTABLE_CORRUPT, &
         IMMUTABLE_UNSUPPORTED
@@ -25,8 +21,6 @@ module fx_immutable_store
     integer, parameter, public :: IMMUTABLE_MATERIALIZE_CLONE = 2
     integer, parameter :: PATH_LIMIT = 4096
     integer, parameter :: HASH_LEN = 64
-    integer, parameter :: HASH_BLOCK = 1048576
-    integer, parameter :: DEFAULT_DIR_MODE = 493
 
     type, public :: immutable_store_t
         character(len=:), allocatable :: root_dir
@@ -59,19 +53,6 @@ module fx_immutable_store
             integer(c_size_t), value :: out_capacity
             integer(c_long_long), intent(out) :: epoch
         end function c_lease_update
-        integer(c_int) function c_initialize(path) &
-                bind(C, name='fx_immutable_store_initialize')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_initialize
-        integer(c_int) function c_resolve_root(path, resolved, capacity) &
-                bind(C, name='fx_immutable_resolve_root')
-            import :: c_char, c_int, c_size_t
-            character(kind=c_char), intent(in) :: path(*)
-            character(kind=c_char), intent(out) :: resolved(*)
-            integer(c_size_t), value :: capacity
-        end function c_resolve_root
-
     end interface
 
     public :: immutable_store_init, immutable_store_blob_path
@@ -95,52 +76,35 @@ module fx_immutable_store
 
 contains
 
-    pure integer function object_path_length(store, class_name, object_id) result(n)
+    pure integer function object_path_length(store, object_id) result(n)
         type(immutable_store_t), intent(in) :: store
-        character(len=*), intent(in) :: class_name, object_id
+        character(len=*), intent(in) :: object_id
 
         n = 0
         if (.not. store%initialized) return
-        if (.not. allocated(store%root_dir)) return
         if (.not. immutable_id_valid(object_id)) return
-        ! Separators, sha256 namespace and two-character shard add 12 bytes.
-        n = len_trim(store%root_dir) + len_trim(class_name) + HASH_LEN + 12
+        n = len(object_path(store%root_dir, IMMUTABLE_BLOB, object_id))
     end function object_path_length
 
     subroutine immutable_store_init(store, root_dir, ierr)
         type(immutable_store_t), intent(out) :: store
         character(len=*), intent(in) :: root_dir
         integer, intent(out) :: ierr
-        character(kind=c_char), allocatable :: c_root(:)
-        character(kind=c_char, len=PATH_LIMIT) :: c_resolved
-        character(len=:), allocatable :: clean
+        character(len=:), allocatable :: whole
+        type(status_t) :: status
         integer(int64) :: start_tick
-        integer :: pid
         character(len=64) :: identity
 
         ierr = IMMUTABLE_INVALID
-        clean = trim(root_dir)
-        if (len(clean) == 0 .or. len(clean) >= PATH_LIMIT) return
-        call to_c_text(clean, c_root)
-        if (c_resolve_root(c_root, c_resolved, int(PATH_LIMIT, c_size_t)) /= &
-                0_c_int) then
-            ierr = IMMUTABLE_IO_ERROR
-            return
-        end if
-        ! An explicit output avoids GCC 12's shared hidden deferred-result
-        ! length in concurrent store initialization.
-        call path_normalize_into( &
-            c_resolved(:index(c_resolved, c_null_char) - 1), clean)
-        if (len(clean) == 0 .or. len(clean) >= PATH_LIMIT) return
-        call to_c_text(clean, c_root)
-        if (c_initialize(c_root) /= 0_c_int) then
-            ierr = IMMUTABLE_IO_ERROR
-            return
-        end if
-        store%root_dir = clean
-        pid = system_process_id()
+        if (len_trim(root_dir) == 0 .or. len_trim(root_dir) >= PATH_LIMIT) return
+        ierr = IMMUTABLE_IO_ERROR
+        call store_folder(object_folder(trim(root_dir), IMMUTABLE_BLOB), status)
+        if (status%ok()) call store_folder(object_folder(trim(root_dir), IMMUTABLE_TREE), status)
+        if (status%ok()) call name_resolve(trim(root_dir), whole, status)
+        if (.not. status%ok()) return
+        store%root_dir = whole
         call system_clock(start_tick)
-        write(identity, '(A,I0,A,I0)') 'p', pid, 'c', start_tick
+        write(identity, '(A,I0,A,I0)') 'p', system_process_id(), 'c', start_tick
         store%writer_start = trim(identity)
         store%initialized = .true.
         ierr = IMMUTABLE_OK
@@ -149,17 +113,17 @@ contains
     function immutable_store_blob_path(store, object_id) result(path)
         type(immutable_store_t), intent(in) :: store
         character(len=*), intent(in) :: object_id
-        character(len=object_path_length(store, 'blobs', object_id)) :: path
+        character(len=object_path_length(store, object_id)) :: path
 
-        path = object_path(store, 'blobs', object_id)
+        if (len(path) > 0) path = object_path(store%root_dir, IMMUTABLE_BLOB, object_id)
     end function immutable_store_blob_path
 
     function immutable_store_tree_path(store, object_id) result(path)
         type(immutable_store_t), intent(in) :: store
         character(len=*), intent(in) :: object_id
-        character(len=object_path_length(store, 'trees', object_id)) :: path
+        character(len=object_path_length(store, object_id)) :: path
 
-        path = object_path(store, 'trees', object_id)
+        if (len(path) > 0) path = object_path(store%root_dir, IMMUTABLE_TREE, object_id)
     end function immutable_store_tree_path
 
     !! The optional publication lease must cover this blob and remain active
@@ -171,46 +135,39 @@ contains
         character(len=HASH_LEN), intent(out) :: object_id
         integer, intent(out) :: ierr
         type(immutable_lease_t), intent(in), optional :: protected_by
-        integer :: status
-        type(status_t) :: removed
-        interface
-            integer(c_int) function c_store_durable() bind(C, name='fx_store_durable')
-                import :: c_int
-            end function c_store_durable
-        end interface
+        type(file_t) :: source
+        type(status_t) :: status
 
         object_id = ''
         ierr = IMMUTABLE_INVALID
         if (.not. store%initialized) return
-        call immutable_store_hash_file(source_path, object_id, ierr)
-        if (ierr /= IMMUTABLE_OK) return
-        if (present(protected_by)) then
-            if (.not. lease_covers_blob(store, protected_by, object_id)) then
-                ierr = IMMUTABLE_INVALID
-                return
-            end if
-        end if
-
-        ! No lease: an existing object is freshened instead, which restarts
-        ! the collector's grace period for it on every host.
-        call immutable_store_verify_blob(store, object_id, status)
-        if (status == IMMUTABLE_OK) then
-            call immutable_store_freshen(store, 1, object_id, status)
-            ierr = status
-            if (status /= IMMUTABLE_MISSING) return
-        end if
-        ! Without fsync barriers a crash can leave a damaged object; a
-        ! non-durable store replaces it instead of failing every publication.
-        if (status == IMMUTABLE_CORRUPT .and. c_store_durable() == 0_c_int) then
-            call file_remove(immutable_store_blob_path(store, object_id), removed)
-            if (removed%ok()) status = IMMUTABLE_MISSING
-        end if
-        if (status /= IMMUTABLE_MISSING) then
-            ierr = status
-            return
-        end if
-        call publish_blob_capture(store, source_path, object_id, ierr)
+        ierr = IMMUTABLE_IO_ERROR
+        call file_open(source, trim(source_path), OPEN_READ, status)
+        if (.not. status%ok()) return
+        call file_hash(source, object_id, ierr)
+        if (ierr == IMMUTABLE_OK) call put_open(store, source, object_id, ierr, protected_by)
+        call file_close(source, status)
     end subroutine immutable_store_put_blob
+
+    subroutine put_open(store, source, object_id, ierr, protected_by)
+        type(immutable_store_t), intent(in) :: store
+        type(file_t), intent(in) :: source
+        character(len=*), intent(in) :: object_id
+        integer, intent(out) :: ierr
+        type(immutable_lease_t), intent(in), optional :: protected_by
+
+        if (present(protected_by)) then
+            ierr = IMMUTABLE_INVALID
+            if (.not. lease_covers_blob(store, protected_by, object_id)) return
+        end if
+        ! No lease: an object that is there counts as used now instead, which
+        ! keeps it from being collected on every computer.
+        call object_check(store%root_dir, IMMUTABLE_BLOB, object_id, ierr)
+        if (ierr == IMMUTABLE_OK) &
+            call object_renew(store%root_dir, IMMUTABLE_BLOB, object_id, ierr)
+        if (ierr /= IMMUTABLE_OK) &
+            call object_put_file(store%root_dir, object_id, source, ierr)
+    end subroutine put_open
 
     subroutine immutable_store_freshen(store, kind, object_id, ierr)
         !! Restart an object's collection grace period (kind 1 blob, 2 tree).
@@ -219,63 +176,18 @@ contains
         integer, intent(in) :: kind
         character(len=*), intent(in) :: object_id
         integer, intent(out) :: ierr
-        integer(c_int) :: root, rc, cleanup
 
-        ierr = IMMUTABLE_IO_ERROR
-        root = owned_open_store(store%root_dir//c_null_char)
-        if (root < 0) return
-        rc = owned_freshen(root, int(kind, c_int), trim(object_id)//c_null_char)
-        cleanup = owned_close(root)
-        if (rc == 0_c_int) ierr = IMMUTABLE_OK
-        if (rc == -2_c_int) ierr = IMMUTABLE_MISSING
+        call object_renew(store%root_dir, kind, trim(object_id), ierr)
     end subroutine immutable_store_freshen
-
-    subroutine publish_blob_capture(store, source, id, ierr)
-        type(immutable_store_t), intent(in) :: store
-        character(len=*), intent(in) :: source, id
-        integer, intent(out) :: ierr
-        character(len=HASH_LEN) :: actual
-        type(c_ptr) :: capture
-        integer(c_int) :: status, cleanup
-
-        ierr = IMMUTABLE_IO_ERROR
-        capture = owned_begin_path(immutable_store_blob_path(store, id)//c_null_char, &
-            0_c_int)
-        if (.not. c_associated(capture)) return
-        status = owned_copy_source(capture, trim(source)//c_null_char)
-        if (status == 0_c_int) then
-            call owned_hash_fd(owned_fd(capture), actual, ierr)
-            if (ierr == IMMUTABLE_OK) then
-                ierr = IMMUTABLE_INVALID
-                if (actual == id) then
-                    status = owned_publish(capture)
-                    ierr = IMMUTABLE_IO_ERROR
-                    if (status == 2_c_int) ierr = IMMUTABLE_UNSUPPORTED
-                    if (status == 0_c_int .or. status == 1_c_int) then
-                        call immutable_store_verify_blob(store, id, ierr)
-                    end if
-                end if
-            end if
-        end if
-        if (ierr /= IMMUTABLE_OK) cleanup = owned_reject(capture)
-        call owned_dispose(capture)
-    end subroutine publish_blob_capture
 
     subroutine immutable_store_verify_blob(store, object_id, ierr)
         type(immutable_store_t), intent(in) :: store
         character(len=*), intent(in) :: object_id
         integer, intent(out) :: ierr
-        integer(c_int) :: root, fd, cleanup
 
         ierr = IMMUTABLE_INVALID
         if (.not. store%initialized) return
-        if (.not. immutable_id_valid(object_id)) return
-        root = owned_open_store(store%root_dir//c_null_char)
-        ierr = IMMUTABLE_CORRUPT
-        if (root < 0) return
-        call owned_open_verified(root, 1_c_int, object_id, fd, ierr)
-        if (fd >= 0) cleanup = owned_close(fd)
-        cleanup = owned_close(root)
+        call object_check(store%root_dir, IMMUTABLE_BLOB, object_id, ierr)
     end subroutine immutable_store_verify_blob
 
     subroutine immutable_store_materialize_blob(store, object_id, dest_path, &
@@ -310,8 +222,9 @@ contains
         logical, intent(in) :: ephemeral
         logical, intent(out) :: used_clone
         integer, intent(out) :: ierr
-        integer(c_int) :: root, cleanup
-        type(c_ptr) :: transaction
+        character(len=:), allocatable :: stage, folder
+        type(status_t) :: status
+        logical :: permanent
 
         used_clone = .false.
         ierr = IMMUTABLE_INVALID
@@ -320,27 +233,19 @@ contains
         if (mode < 0 .or. mode > 511 .or. strategy < &
             IMMUTABLE_MATERIALIZE_AUTO .or. strategy > &
             IMMUTABLE_MATERIALIZE_CLONE) return
-        root = owned_open_store(store%root_dir//c_null_char)
-        ierr = IMMUTABLE_CORRUPT
-        if (root < 0) return
-        if (ephemeral) then
-            transaction = owned_begin_path_ephemeral( &
-                trim(dest_path)//c_null_char, 0_c_int)
-        else
-            transaction = owned_begin_path(trim(dest_path)//c_null_char, 0_c_int)
-        end if
+        permanent = store_durable() .and. .not. ephemeral
         ierr = IMMUTABLE_IO_ERROR
-        if (c_associated(transaction)) then
-            if (ephemeral) then
-                call owned_materialize_blob_ephemeral(transaction, root, &
-                    object_id, mode, strategy, used_clone, ierr)
-            else
-                call owned_materialize_blob(transaction, root, object_id, &
-                    mode, strategy, used_clone, ierr)
-            end if
-            call owned_dispose(transaction)
+        call restore_begin(trim(dest_path), folder, stage, status)
+        if (.not. status%ok()) return
+        call object_restore(store%root_dir, object_id, stage, mode, &
+            strategy /= IMMUTABLE_MATERIALIZE_COPY, strategy == IMMUTABLE_MATERIALIZE_CLONE, &
+            permanent, used_clone, ierr)
+        if (ierr /= IMMUTABLE_OK) return
+        call restore_end(stage, trim(dest_path), folder, permanent, status)
+        if (.not. status%ok()) then
+            used_clone = .false.
+            ierr = IMMUTABLE_IO_ERROR
         end if
-        cleanup = owned_close(root)
     end subroutine materialize_blob
 
     subroutine immutable_store_root_set(store, owner, owner_start, reason, &
@@ -661,75 +566,29 @@ contains
         character(len=*), intent(in) :: object_id
         integer(int64), intent(out) :: size_bytes, mtime_ns, inode
         integer, intent(out) :: ierr
-        integer(c_int) :: root, fd, cleanup, status
-        integer(c_long_long) :: c_size, c_mtime, c_inode
+        type(file_info_t) :: info
 
-        size_bytes = 0_int64
-        mtime_ns = 0_int64
-        inode = 0_int64
         ierr = IMMUTABLE_INVALID
-        if (.not. store%initialized) return
-        root = owned_open_store(store%root_dir//c_null_char)
-        ierr = IMMUTABLE_CORRUPT
-        if (root < 0) return
-        call owned_open_verified(root, 1_c_int, object_id, fd, ierr)
-        if (ierr == IMMUTABLE_OK) then
-            status = owned_file_info(fd, c_size, c_mtime, c_inode)
-            ierr = IMMUTABLE_IO_ERROR
-            if (status == 0_c_int) then
-                size_bytes = int(c_size, int64)
-                mtime_ns = int(c_mtime, int64)
-                inode = int(c_inode, int64)
-                ierr = IMMUTABLE_OK
-            end if
-        end if
-        if (fd >= 0) cleanup = owned_close(fd)
-        cleanup = owned_close(root)
+        if (store%initialized) &
+            call object_info(store%root_dir, IMMUTABLE_BLOB, object_id, info, ierr)
+        size_bytes = info%size
+        mtime_ns = info%modified
+        inode = info%id
     end subroutine immutable_store_file_info
-
-    function object_path(store, class_name, object_id) result(path)
-        type(immutable_store_t), intent(in) :: store
-        character(len=*), intent(in) :: class_name, object_id
-        character(len=object_path_length(store, class_name, object_id)) :: path
-
-        path = ''
-        if (.not. store%initialized .or. .not. immutable_id_valid(object_id)) return
-        path = trim(store%root_dir)//'/'//trim(class_name)//'/sha256/'// &
-            object_id(1:2)//'/'//trim(object_id)
-    end function object_path
 
     subroutine immutable_store_hash_file(path, digest, ierr)
         character(len=*), intent(in) :: path
         character(len=HASH_LEN), intent(out) :: digest
         integer, intent(out) :: ierr
-        type(sha256_stream_t) :: state
-        character(len=1), allocatable :: bytes(:)
-        integer(int64) :: remaining
-        integer :: unit, ios, chunk
+        type(file_t) :: file
+        type(status_t) :: status
 
         digest = ''
         ierr = IMMUTABLE_IO_ERROR
-        inquire(file=path, size=remaining, iostat=ios)
-        if (ios /= 0 .or. remaining < 0_int64) return
-        allocate(bytes(HASH_BLOCK))
-        open(newunit=unit, file=path, status='old', access='stream', &
-            form='unformatted', action='read', iostat=ios)
-        if (ios /= 0) return
-        call sha256_stream_init(state)
-        do while (remaining > 0_int64)
-            chunk = int(min(int(HASH_BLOCK, int64), remaining))
-            read(unit, iostat=ios) bytes(1:chunk)
-            if (ios /= 0) exit
-            call sha256_stream_update(state, bytes, chunk)
-            remaining = remaining - int(chunk, int64)
-        end do
-        close(unit)
-        if (ios /= 0) then
-            call sha256_stream_release(state)
-            return
-        end if
-        digest = sha256_stream_final(state)
-        if (len_trim(digest) > 0) ierr = IMMUTABLE_OK
+        call file_open(file, trim(path), OPEN_READ, status)
+        if (.not. status%ok()) return
+        call file_hash(file, digest, ierr)
+        call file_close(file, status)
     end subroutine immutable_store_hash_file
 
 

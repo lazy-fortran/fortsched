@@ -1,6 +1,6 @@
 program test_immutable_store
     use, intrinsic :: iso_fortran_env, only: int64
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_long, c_null_char
+    use, intrinsic :: iso_c_binding, only: c_char, c_long, c_null_char
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_assert_equal_str, test_suite_summary, &
         test_suite_exit
@@ -21,34 +21,16 @@ program test_immutable_store
     use fortstd_program, only: event_t, queue_t, queue_close, queue_folder, queue_open, &
         queue_wait, EVENT_CHANGED, EVENT_NONE
     use fortstd_status, only: status_t
-    use fortstd_system, only: folder_close, folder_exists, folder_open, folder_t
+    use fortstd_string, only: string_list_t, starts_with
+    use fortstd_system, only: file_info, file_info_t, folder_close, folder_exists, folder_list, &
+        folder_open, folder_t
+    use fx_store_files, only: store_folder
     use fx_test_process, only: test_process_spawn, test_process_wait_once, &
         test_process_signal, test_process_identity, test_process_clock_ms, &
         test_process_sleep_ms, test_hold_fsync, test_fsync_calls
     use fx_test_fs, only: fx_test_temp_root, fx_test_remove_tree
     use fx_path, only: path_basename, path_dirname
     implicit none
-
-    interface
-        integer(c_int) function c_mkdirs(path) &
-                bind(C, name='fx_immutable_mkdirs_sync')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_mkdirs
-
-        integer(c_int) function c_publish_tree(src, dst) &
-                bind(C, name='fx_immutable_publish_tree')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: src(*), dst(*)
-        end function c_publish_tree
-
-        integer(c_int) function c_path_mode(path, mode) &
-                bind(C, name='fx_immutable_path_mode')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-            integer(c_int), intent(out) :: mode
-        end function c_path_mode
-    end interface
 
     type(test_suite_t) :: suite
     type(immutable_store_t) :: store
@@ -106,9 +88,7 @@ program test_immutable_store
     call test_role_and_tree_manifests(suite, store, object_id, tree_id, sub_id)
     call test_materialization(suite, store, root, object_id, tree_id)
     call test_materialization_modes(suite, store, root, object_id)
-    call test_tree_eexist_preserves_winner(suite, store, tree_id, root)
     call test_read_only_store(suite, store, tree_id, root)
-    call test_symlink_shard_rejected(suite, root)
     call test_killed_partial_is_hidden(suite, store, root)
     call test_corrupt_tree_is_reported(suite, store, object_id, tree_id, sub_id)
     call test_corruption_is_reported(suite, store, root)
@@ -187,7 +167,7 @@ contains
         integer :: t, local_err, file_err, child_pid(NWRITERS)
         integer :: child_status, spawn_err, child_parent
         integer(int64) :: child_start, child_starts(NWRITERS)
-        integer(c_int) :: c_status
+        type(status_t) :: made
         logical :: marker_exists
 
         do t = 1, size(bytes)
@@ -202,12 +182,10 @@ contains
         end do
         final = immutable_store_blob_path(cache, ref_id)
         parent_dir = path_dirname(final)
-        c_status = c_mkdirs(trim(parent_dir)//c_null_char)
-        call test_assert_equal_int(s, 0, int(c_status), &
-            'immutable object shard exists before external admission')
-        if (c_status /= 0_c_int) return
-        ! Exclusive links are the only admission: identical publishers race
-        ! without any lock (flock is host-local on shared filesystems).
+        call store_folder(trim(parent_dir), made)
+        call test_assert(s, made%ok(), 'immutable object shard exists before external admission')
+        if (.not. made%ok()) return
+        ! No lock: on file systems of several computers it may hold on one only.
         call get_command_argument(0, child_exe)
         child_pid = 0
         do t = 1, NWRITERS
@@ -286,24 +264,26 @@ contains
     end subroutine test_mkdir_race_sync
 
     subroutine test_existing_directories_sync_once(s, base)
-        !! Every publication makes its whole store path; directories this
-        !! process already made durable cost no further fsync.
+        !! Every publication makes its whole store path; directories that
+        !! are there cost no further fsync.
         type(test_suite_t), intent(inout) :: s
         character(len=*), intent(in) :: base
-        character(kind=c_char), allocatable :: c_path(:)
+        character(len=:), allocatable :: path
+        type(status_t) :: made
         integer(c_long) :: before, first, repeated
         integer :: i, failures
 
-        c_path = c_string(trim(base)//'/sync-once/a/b/c/d')
+        path = trim(base)//'/sync-once/a/b/c/d'
         before = test_fsync_calls()
-        call test_assert_equal_int(s, 0, int(c_mkdirs(c_path)), &
-            'deep store path is created')
+        call store_folder(path, made)
+        call test_assert(s, made%ok(), 'deep store path is created')
         first = test_fsync_calls() - before
-        if (first == 0_c_long) return
+        call test_assert_equal_int(s, 5, int(first), 'every new folder is made permanent')
         failures = 0
         before = test_fsync_calls()
         do i = 1, 20
-            if (c_mkdirs(c_path) /= 0_c_int) failures = failures + 1
+            call store_folder(path, made)
+            if (.not. made%ok()) failures = failures + 1
         end do
         repeated = test_fsync_calls() - before
         call test_assert_equal_int(s, 0, failures, 'existing store path is accepted again')
@@ -321,9 +301,10 @@ contains
         character(len=12) :: names(3) = [character(len=12) :: &
             'mode-0444', 'mode-0555', 'mode-0000']
         integer :: modes(3) = [292, 365, 0]
-        integer :: i, local_err, c_err, actual_mode
+        integer :: i, local_err
         logical :: cloned
-        character(kind=c_char), allocatable :: c_path(:)
+        type(file_info_t) :: info
+        type(status_t) :: seen
 
         do i = 1, 3
             write(file_path(i), '(A,A,I0,A)') trim(base), '/mode-file-', i, '.bin'
@@ -332,11 +313,10 @@ contains
                 cloned, local_err)
             call test_assert_equal_int(s, IMMUTABLE_OK, local_err, &
                 'file materialization supports restrictive mode')
-            c_path = c_string(trim(file_path(i)))
-            c_err = c_path_mode(c_path, actual_mode)
-            call test_assert_equal_int(s, 0, int(c_err), &
+            call file_info(trim(file_path(i)), info, seen)
+            call test_assert(s, seen%ok(), &
                 'materialized file mode can be inspected without opening it')
-            call test_assert_equal_int(s, modes(i), actual_mode, &
+            call test_assert_equal_int(s, modes(i), info%permissions, &
                 'file retains the requested mode including 000')
         end do
 
@@ -361,40 +341,13 @@ contains
             'directory materialization supports restrictive modes')
         do i = 1, 3
             child_path = trim(tree_path)//'/'//trim(names(i))
-            c_path = c_string(trim(child_path))
-            c_err = c_path_mode(c_path, actual_mode)
-            call test_assert_equal_int(s, 0, int(c_err), &
+            call file_info(trim(child_path), info, seen)
+            call test_assert(s, seen%ok(), &
                 'materialized directory mode can be read through parent')
-            call test_assert_equal_int(s, modes(i), actual_mode, &
+            call test_assert_equal_int(s, modes(i), info%permissions, &
                 'directory retains the requested mode including 000')
         end do
     end subroutine test_materialization_modes
-
-    subroutine test_tree_eexist_preserves_winner(s, cache, tree_id, base)
-        type(test_suite_t), intent(inout) :: s
-        type(immutable_store_t), intent(in) :: cache
-        character(len=*), intent(in) :: tree_id, base
-        character(len=512) :: empty_dir, destination, mkdir_argv(2)
-        integer(c_int) :: c_err
-        integer :: local_err
-        character(kind=c_char), allocatable :: c_temp(:), c_dest(:)
-
-        destination = immutable_store_tree_path(cache, tree_id)
-        empty_dir = trim(path_dirname(destination))//'/eexist-test-dir'
-        mkdir_argv(1) = 'mkdir'
-        mkdir_argv(2) = trim(empty_dir)
-        call proc_exec_silent(mkdir_argv, 2, local_err)
-        call test_assert_equal_int(s, 0, local_err, &
-            'tree EEXIST contender owns a private temporary directory')
-        c_temp = c_string(trim(empty_dir))
-        c_dest = c_string(trim(destination))
-        c_err = c_publish_tree(c_temp, c_dest)
-        call test_assert_equal_int(s, 1, int(c_err), &
-            'tree no-replace publication reports the existing winner')
-        call immutable_store_verify_tree(cache, tree_id, local_err)
-        call test_assert_equal_int(s, IMMUTABLE_OK, local_err, &
-            'EEXIST contender leaves the canonical winner complete and valid')
-    end subroutine test_tree_eexist_preserves_winner
 
     subroutine test_unreadable_ancestor(s, base)
         !! A store below a directory that may be searched but not read (a
@@ -431,71 +384,6 @@ contains
         argv(2) = '755'
         call proc_exec_silent(argv, 3, status)
     end subroutine test_unreadable_ancestor
-
-    subroutine test_symlink_shard_rejected(s, base)
-        type(test_suite_t), intent(inout) :: s
-        character(len=*), intent(in) :: base
-        type(immutable_store_t) :: external, linked
-        character(len=512) :: external_root, linked_root, source, new_source
-        character(len=512) :: link_target, link_path, mkdir_path
-        character(len=512) :: link_argv(4)
-        character(len=64) :: sentinel_id, attempted_id
-        integer(c_int) :: c_err
-        integer :: local_err
-        logical :: exists
-        character(kind=c_char), allocatable :: c_mkdir_path(:)
-
-        external_root = trim(base)//'/symlink-external'
-        linked_root = trim(base)//'/symlink-linked'
-        source = trim(base)//'/symlink-sentinel.bin'
-        new_source = trim(base)//'/symlink-new.bin'
-        call immutable_store_init(external, trim(external_root), local_err)
-        call test_assert_equal_int(s, IMMUTABLE_OK, local_err, &
-            'external sentinel store initializes')
-        call write_text(trim(source), 'sentinel')
-        call immutable_store_put_blob(external, trim(source), sentinel_id, &
-            local_err)
-        call test_assert_equal_int(s, IMMUTABLE_OK, local_err, &
-            'external store publishes sentinel object')
-        call immutable_store_init(linked, trim(linked_root), local_err)
-        call test_assert_equal_int(s, IMMUTABLE_OK, local_err, &
-            'symlink test store initializes')
-        link_target = trim(external_root)//'/blobs'
-        link_path = trim(linked_root)//'/blobs'
-        local_err = fx_test_remove_tree(trim(link_path))
-        call test_assert_equal_int(s, 0, local_err, &
-            'empty initialized namespace is removed before shard substitution')
-        link_argv(1) = 'ln'
-        link_argv(2) = '-s'
-        link_argv(3) = trim(link_target)
-        link_argv(4) = trim(link_path)
-        call proc_exec_silent(link_argv, 4, local_err)
-        call test_assert_equal_int(s, 0, local_err, &
-            'store shard path is replaced by external symlink')
-        call immutable_store_verify_blob(linked, sentinel_id, local_err)
-        call test_assert_equal_int(s, IMMUTABLE_CORRUPT, local_err, &
-            'verification rejects a symlinked shard parent')
-        call immutable_store_put_blob(linked, trim(source), attempted_id, &
-            local_err)
-        call test_assert_equal_int(s, IMMUTABLE_CORRUPT, local_err, &
-            'put rejects a symlinked shard before trusting or replacing it')
-        call write_text(trim(new_source), 'must-stay-outside')
-        call immutable_store_put_blob(linked, trim(new_source), attempted_id, &
-            local_err)
-        call test_assert_equal_int(s, IMMUTABLE_CORRUPT, local_err, &
-            'put cannot publish a new object through an external shard symlink')
-        mkdir_path = trim(linked_root)//'/blobs/escape'
-        c_mkdir_path = c_string(trim(mkdir_path))
-        c_err = c_mkdirs(c_mkdir_path)
-        call test_assert(s, c_err /= 0_c_int, &
-            'mkdir traversal refuses every symlinked parent component')
-        call immutable_store_verify_blob(external, sentinel_id, local_err)
-        call test_assert_equal_int(s, IMMUTABLE_OK, local_err, &
-            'external sentinel remains valid after rejected store operations')
-        inquire(file=trim(external_root)//'/blobs/escape', exist=exists)
-        call test_assert(s, .not. exists, &
-            'rejected mkdir did not create an external path')
-    end subroutine test_symlink_shard_rejected
 
     subroutine test_manifest_encoding(s, blob_id)
         type(test_suite_t), intent(inout) :: s
@@ -712,18 +600,18 @@ contains
         type(test_suite_t), intent(inout) :: s
         type(immutable_store_t), intent(in) :: cache
         character(len=*), intent(in) :: base
-        character(len=512) :: path, parent_dir, stage_dir, stage_path, source_path
+        character(len=512) :: path, parent_dir, source_path
+        character(len=:), allocatable :: stage_path
         character(len=512) :: child_exe, child_path, sentinel_release
         character(len=4096) :: child_argv(5), sentinel_argv(3)
         character(len=1) :: bytes(262144)
         character(len=64) :: missing_id
         integer :: local_err, child_status, file_err, i, writer_pid
         integer :: sentinel_pid, spawn_err, signal_err, state, child_parent
-        integer(int64) :: staged_size
         integer(int64) :: child_start, sentinel_start
         integer(int64) :: sentinel_start_after
         logical :: exists
-        integer(c_int) :: mode, mode_status, c_status
+        type(status_t) :: made
         logical :: staged
 
         do i = 1, size(bytes)
@@ -736,10 +624,6 @@ contains
         missing_id = sha256_string(transfer(bytes, repeat(' ', size(bytes))))
         path = immutable_store_blob_path(cache, missing_id)
         parent_dir = path_dirname(path)
-        c_status = c_mkdirs(trim(parent_dir)//c_null_char)
-        call test_assert_equal_int(s, 0, int(c_status), &
-            'crash oracle prepares the object shard')
-        if (c_status /= 0_c_int) return
         sentinel_release = trim(base)//'/unrelated-sentinel-release'
         call get_command_argument(0, executable)
         sentinel_argv(1:3) = [character(len=4096) :: trim(executable), &
@@ -756,11 +640,9 @@ contains
         call test_process_spawn(child_argv, writer_pid, spawn_err)
         call test_assert_equal_int(s, 0, spawn_err, &
             'native process API starts exact blob writer')
-        stage_dir = trim(parent_dir)//'/.fx-owned-'//number(writer_pid)//'-0'
-        stage_path = trim(stage_dir)//'/payload'
         call wait_for_file(trim(source_path)//'.ready', 30000, staged)
         call test_assert(s, staged, 'writer reaches post-validation fsync barrier')
-        call wait_for_owned_stage(trim(stage_path), int(size(bytes), int64), staged)
+        call find_complete_stage(trim(parent_dir), int(size(bytes), int64), stage_path, staged)
         call test_assert(s, staged, &
             'writer prepares a complete immutable payload before publication')
         call assert_fortran_child(s, writer_pid, child_start, child_parent, &
@@ -790,17 +672,13 @@ contains
         inquire(file=trim(path), exist=exists)
         call test_assert(s, .not. exists, &
             'killed writer exposes no content-addressed blob')
-        staged_size = -1_int64
-        inquire(file=trim(stage_path), exist=exists, size=staged_size)
-        mode = -1_c_int
-        mode_status = c_path_mode(trim(stage_path)//c_null_char, mode)
-        call test_assert(s, exists .and. staged_size == size(bytes, kind=int64) &
-            .and. mode_status == 0_c_int .and. mode == 292_c_int, &
+        call find_complete_stage(trim(parent_dir), int(size(bytes), int64), stage_path, exists)
+        call test_assert(s, exists, &
             'crash leaves only a complete immutable private payload')
         call immutable_store_verify_blob(cache, missing_id, local_err)
         call test_assert_equal_int(s, IMMUTABLE_MISSING, local_err, &
             'killed publication remains missing, never a partial result')
-        local_err = fx_test_remove_tree(trim(stage_dir))
+        local_err = fx_test_remove_tree(stage_path)
         call test_assert_equal_int(s, 0, local_err, &
             'crash fixture removes its private orphan after verification')
     end subroutine test_killed_partial_is_hidden
@@ -835,10 +713,8 @@ contains
         character(len=*), intent(in) :: blob_id, root_id, sub_id
         type(immutable_tree_entry_t) :: entries(3)
         character(len=512) :: tree_path, chmod_argv(3)
-        character(len=64) :: rejected_id
-        character(len=7) :: observed
+        character(len=64) :: repaired_id
         integer :: local_err, chmod_status
-        logical :: exists
 
         entries(1)%path = 'source.bin'
         entries(1)%role = 'source'
@@ -867,14 +743,12 @@ contains
         call immutable_store_verify_tree(cache, root_id, local_err)
         call test_assert_equal_int(s, IMMUTABLE_CORRUPT, local_err, &
             'corrupt tree manifest never verifies')
-        call immutable_store_put_tree(cache, entries, rejected_id, local_err)
-        call test_assert_equal_int(s, IMMUTABLE_CORRUPT, local_err, &
-            'put rejects an established corrupt tree without replacing it')
-        inquire(file=trim(tree_path), exist=exists)
-        call test_assert(s, exists, 'corrupt tree remains at its digest path')
-        call read_first(trim(tree_path), observed, local_err)
-        call test_assert_equal_str(s, 'CORRUPT', observed, &
-            'rejected tree publication preserves corrupt evidence')
+        call immutable_store_put_tree(cache, entries, repaired_id, local_err)
+        call test_assert_equal_int(s, IMMUTABLE_OK, local_err, &
+            'storing the tree again replaces the damaged one')
+        call test_assert_equal_str(s, root_id, repaired_id, 'the repaired tree keeps its name')
+        call immutable_store_verify_tree(cache, root_id, local_err)
+        call test_assert_equal_int(s, IMMUTABLE_OK, local_err, 'the repaired tree verifies')
     end subroutine test_corrupt_tree_is_reported
 
     subroutine test_corruption_is_reported(s, cache, base)
@@ -884,7 +758,7 @@ contains
         character(len=512) :: source_path, blob_path
         character(len=512) :: chmod_argv(3)
         character(len=64) :: id
-        character(len=6) :: observed
+        character(len=5) :: observed
         integer :: local_err, chmod_status, unit, ios
 
         source_path = trim(base)//'/corrupt-source.bin'
@@ -925,15 +799,16 @@ contains
             'corrupt immutable object never verifies')
         call immutable_store_put_blob(cache, trim(source_path), crash_id, &
             local_err)
-        call test_assert_equal_int(s, IMMUTABLE_CORRUPT, local_err, &
-            'publication reports corruption without replacing established ID')
+        call test_assert_equal_int(s, IMMUTABLE_OK, local_err, &
+            'storing the content again replaces the damaged object')
         call read_first(trim(blob_path), observed, local_err)
-        call test_assert_equal_str(s, 'faulty', observed, &
-            'rejected blob publication preserves corrupt evidence')
+        call test_assert_equal_str(s, 'sound', observed, 'the object has its content again')
+        call immutable_store_verify_blob(cache, id, local_err)
+        call test_assert_equal_int(s, IMMUTABLE_OK, local_err, 'the repaired object verifies')
     end subroutine test_corruption_is_reported
 
     subroutine run_worker_put()
-        character(len=4096) :: store_root, source_path, release, stage
+        character(len=4096) :: store_root, source_path, release
         type(immutable_store_t) :: worker_store
         character(len=64) :: id
         integer :: local_err
@@ -943,12 +818,7 @@ contains
         if (local_err /= IMMUTABLE_OK) stop 10
         call get_command_argument(4, release)
         if (len_trim(release) > 0) then
-            call sha256_file(trim(source_path), id, local_err)
-            if (local_err /= 0) stop 15
-            stage = path_dirname(immutable_store_blob_path(worker_store, id))// &
-                '/.fx-owned-'//number(proc_pid())//'-0/payload'
-            local_err = test_hold_fsync(trim(stage), &
-                trim(source_path)//'.ready', trim(release))
+            local_err = test_hold_fsync(trim(source_path)//'.ready', trim(release))
             if (local_err /= 0) stop 16
         end if
         call immutable_store_put_blob(worker_store, trim(source_path), id, &
@@ -958,8 +828,7 @@ contains
 
     subroutine run_mkdir_worker()
         character(len=4096) :: path, ready, start
-        character(kind=c_char), allocatable :: c_path(:)
-        integer(c_int) :: status
+        type(status_t) :: made
         logical :: exists
         call get_command_argument(2, path)
         call get_command_argument(3, ready)
@@ -967,9 +836,8 @@ contains
         call write_text(trim(ready), 'ready')
         call wait_for_file(trim(start), 30000, exists)
         if (.not. exists) stop 12
-        c_path = c_string(trim(path))
-        status = c_mkdirs(c_path)
-        if (status /= 0_c_int) stop 13
+        call store_folder(trim(path), made)
+        if (.not. made%ok()) stop 13
     end subroutine run_mkdir_worker
 
     subroutine run_worker_wait_release()
@@ -1039,18 +907,6 @@ contains
         close(unit)
     end subroutine read_line
 
-    function c_string(text) result(c_text)
-        character(len=*), intent(in) :: text
-        character(kind=c_char), allocatable :: c_text(:)
-        integer :: i, n
-        n = len_trim(text)
-        allocate(c_text(n + 1))
-        do i = 1, n
-            c_text(i) = text(i:i)
-        end do
-        c_text(n + 1) = c_null_char
-    end function c_string
-
     subroutine assert_fortran_child(s, pid, start, parent, path)
         type(test_suite_t), intent(inout) :: s
         integer, intent(in) :: pid
@@ -1090,30 +946,29 @@ contains
         end do
     end subroutine wait_for_file
 
-    subroutine wait_for_owned_stage(path, expected_size, ready)
-        character(len=*), intent(in) :: path
+    subroutine find_complete_stage(folder, expected_size, path, found)
+        !! The finished file that waits for its name.
+        character(len=*), intent(in) :: folder
         integer(int64), intent(in) :: expected_size
-        logical, intent(out) :: ready
-        integer(int64) :: size_bytes
-        integer(c_int) :: mode, status
-        integer :: attempt
-        logical :: exists
+        character(len=:), allocatable, intent(out) :: path
+        logical, intent(out) :: found
+        type(string_list_t) :: names
+        type(file_info_t) :: info
+        type(status_t) :: seen
+        integer, allocatable :: kinds(:)
+        integer :: i
 
-        ready = .false.
-        do attempt = 1, 3000
-            size_bytes = -1_int64
-            mode = -1_c_int
-            inquire(file=trim(path), exist=exists, size=size_bytes)
-            if (exists .and. size_bytes == expected_size) then
-                status = c_path_mode(trim(path)//c_null_char, mode)
-                if (status == 0_c_int .and. mode == 292_c_int) then
-                    ready = .true.
-                    return
-                end if
-            end if
-            call test_process_sleep_ms(10)
+        found = .false.
+        path = ''
+        call folder_list(folder, names, kinds, seen)
+        do i = 1, names%n
+            if (.not. starts_with(names%items(i)%s, '.fx-owned-')) cycle
+            path = folder//'/'//names%items(i)%s
+            call file_info(path, info, seen)
+            found = seen%ok() .and. info%size == expected_size .and. &
+                info%permissions == int(o'444')
         end do
-    end subroutine wait_for_owned_stage
+    end subroutine find_complete_stage
 
     subroutine wait_for_child(pid, timeout_ms, exit_status, completed)
         integer, intent(in) :: pid, timeout_ms

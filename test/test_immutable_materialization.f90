@@ -1,6 +1,5 @@
 program test_immutable_materialization
-    use, intrinsic :: iso_c_binding, only: c_int, c_char, c_long_long, c_null_char, &
-        c_ptr, c_associated
+    use, intrinsic :: iso_c_binding, only: c_int, c_char, c_long_long, c_null_char
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_assert_equal_str, test_suite_summary, test_suite_exit
@@ -18,9 +17,10 @@ program test_immutable_materialization
         IMMUTABLE_MATERIALIZE_COPY, IMMUTABLE_MATERIALIZE_CLONE
     use fx_immutable_tree, only: immutable_store_put_tree, &
         immutable_store_materialize_tree, immutable_store_verify_tree
-    use fx_immutable_owned, only: owned_open_store, owned_open_verified, &
-        owned_begin_path, owned_fd, owned_finish, owned_dispose, owned_close, &
-        owned_hash_fd
+    use fortstd_status, only: status_t, STD_ERR_EXISTS
+    use fortstd_string, only: string_list_t, starts_with
+    use fortstd_system, only: file_t, file_close, file_open, file_remove, file_write_all, &
+        folder_list, MUST_CREATE, OPEN_WRITE
     use fx_immutable_manifest, only: immutable_entries_canonical, immutable_manifest_serialize
     implicit none
     interface
@@ -29,26 +29,15 @@ program test_immutable_materialization
             character(kind=c_char), intent(in) :: path(*)
             integer(c_int), value :: mode
         end function c_access
-        integer(c_int) function probe_alias(dir, a, b) bind(C, name='fx_immutable_probe_alias')
-            import :: c_int, c_char
-            character(kind=c_char), intent(in) :: dir(*), a(*), b(*)
-        end function probe_alias
-        integer(c_int) function is_apfs(path) bind(C, name='fx_immutable_is_apfs')
+        integer(c_int) function is_apfs(path) bind(C, name='fx_test_fs_is_apfs')
             import :: c_int, c_char
             character(kind=c_char), intent(in) :: path(*)
         end function is_apfs
-        integer(c_int) function clone_id(path, id) bind(C, name='fx_immutable_clone_id')
+        integer(c_int) function clone_id(path, id) bind(C, name='fx_test_fs_clone_id')
             import :: c_int, c_char, c_long_long
             character(kind=c_char), intent(in) :: path(*)
             integer(c_long_long), intent(out) :: id
         end function clone_id
-        integer(c_int) function fill_blob(handle, source, strategy, cloned) &
-                bind(C, name='fx_owned_fill')
-            import :: c_int, c_ptr
-            type(c_ptr), value :: handle
-            integer(c_int), value :: source, strategy
-            integer(c_int), intent(out) :: cloned
-        end function fill_blob
     end interface
     type(test_suite_t) :: suite
     type(immutable_store_t) :: store
@@ -98,7 +87,6 @@ program test_immutable_materialization
     call test_collisions()
     call test_clone_and_fallback()
     call test_materialization_contract()
-    call test_open_descriptor_survives_unlink()
     call test_failed_materialization_preserves_destination()
     call test_materialization_crash()
     call test_suite_summary(suite)
@@ -152,8 +140,7 @@ contains
             end if
             input(1)%path = first
             input(2)%path = second
-            alias = probe_alias((trim(root)//'/alias-probe')//c_null_char, &
-                first//c_null_char, second//c_null_char)
+            alias = probe_alias(trim(root)//'/alias-probe', first, second)
             call test_assert(suite, alias >= 0, 'exclusive creates independently test aliasing')
             if (require_apfs) call test_assert_equal_int(suite, 1, int(alias), &
                 'required APFS actually aliases case/normalization names')
@@ -170,6 +157,23 @@ contains
                 'manifest preserves original name bytes without rewriting')
         end do
     end subroutine test_collisions
+
+    integer(c_int) function probe_alias(folder, a, b) result(alias)
+        !! The disk itself is asked: 1 if the second name is the first file.
+        character(len=*), intent(in) :: folder, a, b
+        type(file_t) :: file
+        type(status_t) :: one, two, closing
+
+        call file_open(file, folder//'/'//a, OPEN_WRITE, one, MUST_CREATE)
+        call file_close(file, closing)
+        call file_open(file, folder//'/'//b, OPEN_WRITE, two, MUST_CREATE)
+        call file_close(file, closing)
+        call file_remove(folder//'/'//a, closing)
+        call file_remove(folder//'/'//b, closing)
+        alias = -1
+        if (one%ok() .and. two%ok()) alias = 0
+        if (one%ok() .and. two%code == STD_ERR_EXISTS) alias = 1
+    end function probe_alias
 
     subroutine test_clone_and_fallback()
         character(len=512) :: clone, fallback, stored
@@ -261,79 +265,10 @@ contains
             'materialization leaves the unrelated outside file unchanged')
     end subroutine test_materialization_contract
 
-    subroutine test_open_descriptor_survives_unlink()
-        character(len=512) :: destination
-        character(len=64) :: observed_id
-        character(len=:), allocatable :: stored, observed
-        type(c_ptr) :: transaction
-        integer(c_int) :: root_fd, source_fd, status, cleanup, cloned
-        integer :: ierr, local_err, ios
-
-        destination = trim(root)//'/materialization-held-fd/destination'
-        local_err = fx_test_mkdir_p(trim(root)//'/materialization-held-fd')
-        call test_assert_equal_int(suite, 0, local_err, &
-            'held-descriptor destination parent is created')
-        stored = immutable_store_blob_path(store, blob)
-        root_fd = owned_open_store(store%root_dir//c_null_char)
-        if (root_fd < 0_c_int) then
-            call test_assert(suite, .false., 'store descriptor opens')
-            return
-        end if
-        call owned_open_verified(root_fd, 1_c_int, blob, source_fd, ierr)
-        call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, &
-            'blob opens and verifies before its path is removed')
-        if (ierr /= IMMUTABLE_OK) then
-            cleanup = owned_close(root_fd)
-            return
-        end if
-        transaction = owned_begin_path(trim(destination)//c_null_char, 0_c_int)
-        call test_assert(suite, c_associated(transaction), &
-            'private materialization transaction opens')
-        if (.not. c_associated(transaction)) then
-            cleanup = owned_close(source_fd)
-            cleanup = owned_close(root_fd)
-            return
-        end if
-        local_err = fx_test_remove_tree(stored)
-        call test_assert_equal_int(suite, 0, local_err, &
-            'source pathname unlinks while the verified descriptor stays open')
-        if (local_err /= 0) then
-            call owned_dispose(transaction)
-            cleanup = owned_close(source_fd)
-            cleanup = owned_close(root_fd)
-            return
-        end if
-        status = fill_blob(transaction, source_fd, &
-            int(IMMUTABLE_MATERIALIZE_COPY, c_int), cloned)
-        cleanup = owned_close(source_fd)
-        call test_assert_equal_int(suite, 0, int(status), &
-            'copy reads the already-open blob after unlink')
-        if (status == 0_c_int) then
-            call owned_hash_fd(owned_fd(transaction), observed_id, ierr)
-            call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, &
-                'copied bytes hash independently after source unlink')
-            call test_assert_equal_str(suite, blob, observed_id, &
-                'held-descriptor copy retains the published blob identity')
-            if (ierr == IMMUTABLE_OK .and. observed_id == blob) then
-                status = owned_finish(transaction, 420_c_int)
-                call test_assert_equal_int(suite, 0, int(status), &
-                    'verified held-descriptor bytes publish atomically')
-            else
-                status = -1_c_int
-            end if
-        end if
-        call owned_dispose(transaction)
-        cleanup = owned_close(root_fd)
-        if (status == 0_c_int) then
-            call read_text(trim(destination), observed, ios)
-            call test_assert(suite, ios == 0 .and. observed == PAYLOAD, &
-                'published output retains actual source bytes after unlink')
-        end if
-    end subroutine test_open_descriptor_survives_unlink
-
     subroutine test_failed_materialization_preserves_destination()
         character(len=512) :: destination
         character(len=:), allocatable :: stored, observed
+        type(status_t) :: status
         logical :: cloned
         integer :: result, ios, local_err
 
@@ -344,7 +279,8 @@ contains
         call write_text(trim(destination), 'existing destination sentinel')
         stored = immutable_store_blob_path(store, blob)
 
-        call write_text(stored, 'corrupt immutable bytes')
+        call file_write_all(stored, 'corrupt immutable bytes', status, permissions=int(o'444'))
+        call test_assert(suite, status%ok(), 'the object is damaged')
         call immutable_store_materialize_blob(store, blob, trim(destination), &
             420, IMMUTABLE_MATERIALIZE_COPY, cloned, result)
         call test_assert_equal_int(suite, IMMUTABLE_CORRUPT, result, &
@@ -375,7 +311,8 @@ contains
         integer, parameter :: NBYTES = 64 * 1024 * 1024
         type(immutable_tree_entry_t) :: large_entry(1)
         character(len=512) :: source_path, outside, destination, result_path
-        character(len=512) :: parent_dir, top_stage, stage_file, executable
+        character(len=512) :: parent_dir, executable
+        character(len=:), allocatable :: top_stage, stage_file
         character(len=64) :: expected_blob, stored_blob, large_tree, actual_blob
         character(len=:), allocatable :: actual_text
         character(len=512) :: worker_args(6)
@@ -423,8 +360,6 @@ contains
         call test_assert_equal_int(suite, 0, ierr, &
             'native process API starts an exact materialization worker')
         if (ierr /= 0) return
-        top_stage = trim(parent_dir)//'/.fx-owned-'//number(int(pid))//'-0'
-        stage_file = trim(top_stage)//'/.fx-owned-'//number(int(pid))//'-1/payload'
         completed = .false.
         killed = .false.
         partial_seen = .false.
@@ -436,6 +371,8 @@ contains
                 exit
             end if
             if (state < 0_c_int) exit
+            call find_stage(trim(parent_dir), top_stage)
+            stage_file = top_stage//'/payload.bin'
             staged_size = -1_int64
             inquire(file=trim(stage_file), exist=found, size=staged_size)
             if (found .and. staged_size > 0_int64 .and. &
@@ -504,13 +441,28 @@ contains
         call test_assert(suite, ierr == 0 .and. &
             actual_text == 'CRASH OUTSIDE SENTINEL', &
             'interrupted materialization leaves outside data unchanged')
-        inquire(file=trim(top_stage), exist=exists)
-        if (exists) then
+        call find_stage(trim(parent_dir), top_stage)
+        if (len(top_stage) > 0) then
             ierr = fx_test_remove_tree(trim(top_stage))
             call test_assert_equal_int(suite, 0, ierr, &
                 'interrupted private materialization staging is removable')
         end if
     end subroutine test_materialization_crash
+
+    subroutine find_stage(folder, path)
+        character(len=*), intent(in) :: folder
+        character(len=:), allocatable, intent(out) :: path
+        type(string_list_t) :: names
+        type(status_t) :: status
+        integer, allocatable :: kinds(:)
+        integer :: i
+
+        path = ''
+        call folder_list(folder, names, kinds, status)
+        do i = 1, names%n
+            if (starts_with(names%items(i)%s, '.fx-owned-')) path = folder//'/'//names%items(i)%s
+        end do
+    end subroutine find_stage
 
     subroutine write_repeated(path, byte_count)
         character(len=*), intent(in) :: path

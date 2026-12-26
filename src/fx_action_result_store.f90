@@ -1,5 +1,4 @@
 module fx_action_result_store
-    use, intrinsic :: iso_c_binding, only: c_int, c_null_char
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_hash, only: sha256_string
     use fortstd_status, only: status_t
@@ -12,7 +11,7 @@ module fx_action_result_store
     use fx_cache_key, only: cache_digest
     use fx_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_CORRUPT, &
         IMMUTABLE_MISSING
-    use fx_immutable_manifest, only: immutable_tree_entry_t, &
+    use fx_immutable_manifest, only: immutable_tree_entry_t, IMMUTABLE_TREE, &
         immutable_id_valid, immutable_manifest_parse, &
         immutable_entries_canonical, immutable_manifest_encode
     use fx_immutable_store, only: immutable_store_t, immutable_store_init, &
@@ -20,8 +19,7 @@ module fx_action_result_store
         immutable_store_materialize_blob_ephemeral, IMMUTABLE_MATERIALIZE_AUTO
     use fx_immutable_tree, only: immutable_store_put_tree, &
         immutable_store_verify_entries
-    use fx_immutable_owned, only: owned_open_store, owned_read_manifest, &
-        owned_close
+    use fx_store_objects, only: object_text
     use fx_immutable_gc, only: immutable_store_collect, IMMUTABLE_GC_CHANGED
     use fx_action_result_record, only: ACTION_RECORD_BOUND, &
         ACTION_RECORD_CONFLICT, action_result_bound_record, &
@@ -886,14 +884,10 @@ contains
         type(immutable_tree_entry_t), allocatable, intent(out) :: entries(:)
         integer, intent(out) :: ierr
         character(len=:), allocatable :: text
-        integer(c_int) :: root, cleanup
         integer :: verify_status
 
         ierr = ACTION_RESULT_CORRUPT
-        root = owned_open_store(store%objects%root_dir//c_null_char)
-        if (root < 0_c_int) return
-        call owned_read_manifest(root, result_id, text, verify_status)
-        cleanup = owned_close(root)
+        call object_text(store%objects%root_dir, IMMUTABLE_TREE, result_id, text, verify_status)
         if (verify_status /= IMMUTABLE_OK) return
         call immutable_manifest_parse(text, entries, verify_status)
         if (verify_status /= IMMUTABLE_OK) return

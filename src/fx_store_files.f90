@@ -2,7 +2,7 @@ module fx_store_files
     !! What all files of the store share: whether they survive a power failure,
     !! and folders that appear together with the ones above them.
     use, intrinsic :: iso_c_binding, only: c_int
-    use fortstd_status, only: status_t, STD_ERR_EXISTS, STD_ERR_NOT_FOUND
+    use fortstd_status, only: status_t, STD_ERR_DENIED, STD_ERR_EXISTS, STD_ERR_NOT_FOUND
     use fortstd_system, only: folder_create, folder_exists, folder_sync
     implicit none
     private
@@ -50,8 +50,11 @@ contains
             if (folder_exists(path)) status = status_t()
             return
         end if
-        if (status%ok() .and. slash > 0 .and. store_durable()) &
+        if (status%ok() .and. slash > 0 .and. store_durable()) then
             call folder_sync(path(:max(1, slash - 1)), status)
+            ! a folder that may be passed through but not read cannot be synced
+            if (status%code == STD_ERR_DENIED) status = status_t()
+        end if
     end subroutine store_folder
 
 end module fx_store_files

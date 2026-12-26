@@ -1,5 +1,5 @@
 program test_immutable_reuse
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_null_char
+    use, intrinsic :: iso_c_binding, only: c_char, c_null_char
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_suite_summary, test_suite_exit
@@ -12,16 +12,11 @@ program test_immutable_reuse
         immutable_store_lease_release, immutable_store_verify_blob
     use fx_immutable_batch, only: immutable_batch_t, immutable_batch_begin, &
         immutable_batch_put_file, immutable_batch_commit, immutable_batch_end
-    use fx_immutable_owned, only: owned_open_store, owned_open_verified, &
-        owned_hash_fd, owned_close
+    use fortstd_status, only: status_t
+    use fortstd_system, only: file_t, file_info_t, file_close, file_info, file_open, &
+        file_set_modified, file_set_permissions, file_write_at, OPEN_READ, OPEN_WRITE
+    use fx_store_objects, only: file_hash
     implicit none
-    interface
-        integer(c_int) function edit_preserving_mtime(path) &
-                bind(C, name='fx_test_edit_preserving_mtime')
-            import :: c_int, c_char
-            character(kind=c_char), intent(in) :: path(*)
-        end function edit_preserving_mtime
-    end interface
     type(test_suite_t) :: suite
     type(immutable_store_t) :: store
     type(immutable_batch_t) :: batch
@@ -31,7 +26,10 @@ program test_immutable_reuse
     character(len=64) :: id, actual
     integer(int64) :: bytes, before, after, inode
     integer :: ierr, unit
-    integer(c_int) :: root_fd, fd, cleanup
+    character(len=:), allocatable :: path
+    type(file_t) :: file
+    type(file_info_t) :: info
+    type(status_t) :: status
     logical :: hit
 
     call test_suite_init(suite, 'immutable_reuse')
@@ -58,17 +56,21 @@ program test_immutable_reuse
         'publication lease protects reuse without changing object timestamps')
     call immutable_batch_end(batch)
 
-    root_fd = owned_open_store(store%root_dir//c_null_char)
-    call owned_open_verified(root_fd, 1_c_int, id, fd, ierr)
-    call test_assert(suite, ierr == IMMUTABLE_OK, 'verified descriptor opens')
-    if (fd >= 0) then
-        call owned_hash_fd(fd, actual, ierr, hit)
-        call test_assert(suite, ierr == IMMUTABLE_OK .and. hit .and. actual == id, &
-            'unchanged descriptor reuses its verified content hash')
-        cleanup = owned_close(fd)
-    end if
-    cleanup = owned_close(root_fd)
-    ierr = edit_preserving_mtime(immutable_store_blob_path(store, id)//c_null_char)
+    call file_open(file, immutable_store_blob_path(store, id), OPEN_READ, status)
+    call file_hash(file, actual, ierr, hit)
+    call test_assert(suite, ierr == IMMUTABLE_OK .and. hit .and. actual == id, &
+        'the content of an unchanged file is not read again')
+    call file_close(file, status)
+    path = immutable_store_blob_path(store, id)
+    call file_info(path, info, status)
+    call file_set_permissions(path, int(o'644'), status)
+    call file_open(file, path, OPEN_WRITE, status)
+    call file_write_at(file, 0_int64, 'X', 1_int64, status)
+    ierr = status%code
+    call file_close(file, status)
+    call file_set_permissions(path, int(o'444'), status)
+    call file_set_modified(path, info%modified, status)
+    ierr = ierr + status%code
     call test_assert(suite, ierr == 0, 'same-size corruption restores the old mtime')
     call immutable_store_verify_blob(store, id, ierr)
     call test_assert(suite, ierr == IMMUTABLE_CORRUPT, &

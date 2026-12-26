@@ -1,5 +1,9 @@
 module fx_immutable_manifest
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_null_char, c_size_t
+    use, intrinsic :: iso_fortran_env, only: int64
+    use fortstd_map, only: str_map_t
+    use fortstd_status, only: status_t
+    use fortstd_string, only: to_lower
+    use fortstd_system, only: name_key
     use fx_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_INVALID, &
         IMMUTABLE_CORRUPT
     implicit none
@@ -26,56 +30,35 @@ module fx_immutable_manifest
     public :: immutable_manifest_encode
     public :: immutable_manifest_parse, immutable_id_valid
 
-    interface
-        integer(c_int) function name_valid(name) bind(C, name='fx_immutable_name_valid')
-            import :: c_int, c_char
-            character(kind=c_char), intent(in) :: name(*)
-        end function name_valid
-        integer(c_int) function names_unique(names, offsets, count) &
-                bind(C, name='fx_immutable_names_unique')
-            import :: c_int, c_char, c_size_t
-            character(kind=c_char), intent(in) :: names(*)
-            integer(c_size_t), intent(in) :: offsets(*)
-            integer(c_size_t), value :: count
-        end function names_unique
-    end interface
-
 contains
 
     subroutine immutable_entries_canonical(input, output, ierr)
         type(immutable_tree_entry_t), intent(in) :: input(:)
         type(immutable_tree_entry_t), allocatable, intent(out) :: output(:)
         integer, intent(out) :: ierr
-        integer :: i, n, pos
-        integer(c_size_t), allocatable :: offsets(:)
-        character(kind=c_char, len=:), allocatable :: names
+        character(len=:), allocatable :: key
+        type(str_map_t) :: taken
+        type(status_t) :: status
+        integer :: i
 
         allocate(output(size(input)))
         output = input
         call sort_entries(output, 1, size(output))
         ierr = IMMUTABLE_INVALID
-        n = 0
         do i = 1, size(output)
             if (.not. valid_component(output(i)%path)) return
-            if (name_valid(output(i)%path//c_null_char) /= 1_c_int) return
             if (.not. valid_role(output(i)%role)) return
             if (.not. immutable_id_valid(output(i)%object_id)) return
             if (output(i)%mode < 0 .or. output(i)%mode > 511) return
             if (output(i)%kind /= IMMUTABLE_BLOB .and. &
                 output(i)%kind /= IMMUTABLE_TREE) return
-            n = n + len(output(i)%path) + 1
+            ! names that differ only in case are refused everywhere, so that a
+            ! tree from Linux also fits on other systems
+            call name_key(output(i)%path, key, status)
+            if (.not. status%ok()) return
+            if (taken%has(to_lower(key))) return
+            call taken%set(to_lower(key), int(i, int64))
         end do
-        allocate(character(kind=c_char, len=n) :: names)
-        allocate(offsets(size(output)))
-        pos = 1
-        do i = 1, size(output)
-            offsets(i) = int(pos - 1, c_size_t)
-            n = len(output(i)%path)
-            names(pos:pos + n - 1) = output(i)%path
-            names(pos + n:pos + n) = c_null_char
-            pos = pos + n + 1
-        end do
-        if (names_unique(names, offsets, int(size(output), c_size_t)) /= 1_c_int) return
         ierr = IMMUTABLE_OK
     end subroutine immutable_entries_canonical
 
