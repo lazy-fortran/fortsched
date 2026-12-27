@@ -1,7 +1,7 @@
 # Tasks for workers
 
 A scheduler hands out tasks over HTTP. A worker runs them and returns the results. This is version 1 of
-the bytes they exchange. The scheduler is planned for fx, the first worker is part of
+the bytes they exchange. `fx_task` reads and writes them. The scheduler is planned for fx, the first worker is part of
 [FortOS](https://github.com/lazy-fortran/fortos/blob/main/design/CLOUD.md).
 
 ## Notation
@@ -34,6 +34,8 @@ them. A task is itself a value of the store, and its key is its name.
 
 - `system` names the instruction set and the system calls that the program uses. `x86_64-linux` is the first version of
   x86-64, without AVX. Newer ones get names of their own, such as `x86_64-v3-linux`.
+  A name has 1 to 64 characters of a-z, 0-9, `_` and `-`. The program has to start on every machine with this name. If it chooses
+  its code by the processor, as some libraries do, its result may differ between workers.
 - `folder` is the working folder. It is created if no file lies in it.
 - The first argument is the path of the program in the map, like other paths. It is passed to the program
   unchanged. No argument and no variable holds a zero byte.
@@ -51,6 +53,8 @@ The job finds the same surroundings on every system:
   a missing one, and zip files hold none before 1980.
 - `/tmp` is an empty folder, `/dev` holds `null`, `zero`, `full`, `random` and `urandom`. There is no `/proc` and
   no `/sys`, no terminal and no network.
+- Standard output and standard error are two pipes. Some runtime libraries hold back their lines in a file and not in a pipe, which
+  changes the order and so the hash.
 - Clock and random numbers are not fixed. A task that uses them for its answer is not repeatable.
 
 Two tasks with the same key are the same task. Limits are not part of it, because a result that a limit
