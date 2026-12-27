@@ -20,6 +20,7 @@ the common design.
 | `fx_action_result_record`, `fx_action_result_store` | Action result records and storage |
 | `fx_immutable_*`, `fx_store_*` | Immutable artifact storage, manifests, leases, and eviction by size |
 | `fx_dag` | Directed acyclic graph with topological sort and reverse-dependency closure |
+| `fx_task`, `fx_scheduler`, `fx_task_server` | [Tasks for workers](doc/TASKS.md): messages, rules and server |
 | `fx_lsp` | Language Server Protocol framing and message handling |
 | `fx_proc` | Process execution |
 | `fx_diag` | Diagnostic records |

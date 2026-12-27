@@ -1,8 +1,20 @@
 # Tasks for workers
 
 A scheduler hands out tasks over HTTP. A worker runs them and returns the results. This is version 1 of
-the bytes they exchange. `fx_task` reads and writes them. The scheduler is planned for fx, the first worker is part of
+the bytes they exchange. `fx_task` reads and writes them, `fx_scheduler` and `fx_task_server` are the scheduler. The first worker is part of
 [FortOS](https://github.com/lazy-fortran/fortos/blob/main/design/CLOUD.md).
+
+## Use
+
+```fortran
+call task_server_open(server, store, status, address='')      ! server%port, all addresses of this computer
+call task_server_admit(server, 'w1', secret, status)          ! 32 random bytes that the worker gets too
+call task_server_add(server, task, limits, key, status)       ! its files are in the store
+call task_server_wait(server, ended, found, status)           ! ended%key, ended%report, ended%is_repeatable
+```
+
+The program that has the tasks runs the server itself. Without `address` only this computer can connect, and no key is needed.
+A task goes to three workers at most. It waits ten seconds before it returns to a worker where it failed.
 
 ## Notation
 
