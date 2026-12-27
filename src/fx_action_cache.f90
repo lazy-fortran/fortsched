@@ -13,7 +13,6 @@ module fx_action_cache
     use fx_action_result_store, only: action_result_store_t, &
         action_result_read_t, action_result_read_acquire, &
         action_result_read_lookup, action_result_read_release, &
-        action_result_store_init, &
         action_result_manifest_preview, action_result_preview_confirm, &
         action_result_lookup, &
         action_result_materialize_blob, action_result_file_mode, &

@@ -4,7 +4,7 @@ program test_store_leases
     use fortstd_status, only: status_t
     use fortstd_system, only: file_info, file_info_t, file_read_all, file_write_all, &
         folder_create, folder_create_temporary, folder_remove_tree
-    use fortstd_test, only: test_suite_t, test_suite_init, test_assert, test_assert_equal_int, &
+    use fortstd_test, only: test_suite_t, test_suite_init, test_assert_equal_int, &
         test_assert_equal_str, test_suite_summary, test_suite_exit
     use fx_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_IO_ERROR, IMMUTABLE_INVALID, &
         IMMUTABLE_MISSING

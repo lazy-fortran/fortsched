@@ -4,13 +4,13 @@ program test_action_files
     use fortstd_status, only: status_t
     use fortstd_string, only: string_list_t
     use fortstd_system, only: file_t, file_info_t, file_info, file_remove, &
-        file_set_modified, file_write_all, folder_create, folder_create_temporary, &
+        file_set_modified, file_write_all, folder_create_temporary, &
         folder_list, folder_remove_tree, link_create, time_now
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_assert_equal_str, test_suite_summary, &
         test_suite_exit
     use fx_action_files
-    use fx_store_files, only: store_folder, store_set_durable
+    use fx_store_files, only: store_folder
     implicit none
 
     integer(int64), parameter :: SECOND = 1000000000_int64

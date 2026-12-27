@@ -3,7 +3,7 @@ program test_action_result_evict
     !! used or published within the grace period and objects pinned by other
     !! lease owners survive, shared objects stay while referenced, stale
     !! staging files are reaped, and dangling records never stop a run.
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_long_long, &
+    use, intrinsic :: iso_c_binding, only: c_char, c_long_long, &
         c_null_char
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
@@ -21,7 +21,7 @@ program test_action_result_evict
         action_result_lookup, action_result_action_key, action_result_evict, &
         action_result_evict_stats_t, action_result_store_policy, &
         action_result_run_maintenance, &
-        ACTION_RESULT_OK, ACTION_RESULT_MISSING
+        ACTION_RESULT_OK
     implicit none
 
     integer, parameter :: NACT = 6, PAYLOAD = 65536
