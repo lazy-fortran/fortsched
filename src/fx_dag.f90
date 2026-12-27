@@ -1,4 +1,6 @@
 module fx_dag
+    use, intrinsic :: iso_fortran_env, only: int64
+    use fortstd_map, only: str_map_t
     implicit none
     private
 
@@ -15,6 +17,7 @@ module fx_dag
         type(dag_node_t), allocatable :: nodes(:)
         integer :: n_nodes = 0
         integer :: max_nodes = 0
+        type(str_map_t), private :: ids   !! number of each label
     end type dag_t
 
     public :: dag_init, dag_add_node, dag_find_node, dag_add_edge
@@ -47,6 +50,7 @@ contains
 
         d%n_nodes = d%n_nodes + 1
         d%nodes(d%n_nodes)%label = label
+        call d%ids%set(trim(label), int(d%n_nodes, int64))
         d%nodes(d%n_nodes)%n_edges = 0
         allocate(d%nodes(d%n_nodes)%edges(4))
         dag_add_node = d%n_nodes
@@ -67,19 +71,14 @@ contains
         d%max_nodes = 2 * d%max_nodes
     end subroutine grow_nodes
 
-    ! Linear scan by label. Returns 0 if not found.
+    ! Returns 0 if not found.
     integer function dag_find_node(d, label)
         type(dag_t), intent(in) :: d
         character(len=*), intent(in) :: label
-        integer :: i
+        integer(int64) :: id
 
         dag_find_node = 0
-        do i = 1, d%n_nodes
-            if (d%nodes(i)%label == trim(label)) then
-                dag_find_node = i
-                return
-            end if
-        end do
+        if (d%ids%get(trim(label), id)) dag_find_node = int(id)
     end function dag_find_node
 
     ! Add edge: from_id depends on to_id (from_id must be built after to_id).
@@ -121,6 +120,8 @@ contains
 
         integer :: in_deg(d%n_nodes)
         integer :: queue(d%n_nodes)
+        integer :: first(d%n_nodes + 1)
+        integer, allocatable :: users(:)
         integer :: qhead, qtail, node, i, j
 
         n_order = 0
@@ -131,6 +132,8 @@ contains
         do i = 1, d%n_nodes
             in_deg(i) = d%nodes(i)%n_edges
         end do
+
+        call list_users(d, first, users)
 
         ! Seed queue with dependency-free nodes
         qhead = 1
@@ -149,16 +152,13 @@ contains
             if (n_order <= size(order)) order(n_order) = node
 
             ! For all nodes that depend on 'node', satisfy one dependency
-            do i = 1, d%n_nodes
-                do j = 1, d%nodes(i)%n_edges
-                    if (d%nodes(i)%edges(j) == node) then
-                        in_deg(i) = in_deg(i) - 1
-                        if (in_deg(i) == 0) then
-                            qtail = qtail + 1
-                            queue(qtail) = i
-                        end if
-                    end if
-                end do
+            do j = first(node), first(node + 1) - 1
+                i = users(j)
+                in_deg(i) = in_deg(i) - 1
+                if (in_deg(i) == 0) then
+                    qtail = qtail + 1
+                    queue(qtail) = i
+                end if
             end do
         end do
 
@@ -172,39 +172,7 @@ contains
         integer, intent(out) :: affected(:)
         integer, intent(out) :: n_affected
 
-        logical :: visited(d%n_nodes)
-        integer :: queue(d%n_nodes)
-        integer :: qhead, qtail, current, i, j
-
-        n_affected = 0
-        visited = .false.
-
-        if (node_id < 1 .or. node_id > d%n_nodes) return
-
-        visited(node_id) = .true.
-        qhead = 1
-        qtail = 1
-        queue(1) = node_id
-
-        do while (qhead <= qtail)
-            current = queue(qhead)
-            qhead = qhead + 1
-            n_affected = n_affected + 1
-            if (n_affected <= size(affected)) affected(n_affected) = current
-
-            ! Find nodes that have current in their dependency list
-            do i = 1, d%n_nodes
-                if (visited(i)) cycle
-                do j = 1, d%nodes(i)%n_edges
-                    if (d%nodes(i)%edges(j) == current) then
-                        visited(i) = .true.
-                        qtail = qtail + 1
-                        queue(qtail) = i
-                        exit
-                    end if
-                end do
-            end do
-        end do
+        call dag_affected_set(d, [node_id], 1, affected, n_affected)
     end subroutine dag_reverse_deps
 
     ! Union of reverse_deps over all changed nodes, deduplicated.
@@ -218,10 +186,13 @@ contains
 
         logical :: visited(d%n_nodes)
         integer :: queue(d%n_nodes)
+        integer :: first(d%n_nodes + 1)
+        integer, allocatable :: users(:)
         integer :: qhead, qtail, current, i, j, k
 
         n_affected = 0
         visited = .false.
+        call list_users(d, first, users)
 
         ! Seed queue with all changed nodes
         qhead = 1
@@ -242,19 +213,44 @@ contains
             n_affected = n_affected + 1
             if (n_affected <= size(affected)) affected(n_affected) = current
 
-            do i = 1, d%n_nodes
+            do j = first(current), first(current + 1) - 1
+                i = users(j)
                 if (visited(i)) cycle
-                do j = 1, d%nodes(i)%n_edges
-                    if (d%nodes(i)%edges(j) == current) then
-                        visited(i) = .true.
-                        qtail = qtail + 1
-                        queue(qtail) = i
-                        exit
-                    end if
-                end do
+                visited(i) = .true.
+                qtail = qtail + 1
+                queue(qtail) = i
             end do
         end do
     end subroutine dag_affected_set
+
+    ! The nodes that depend on node i, ascending: users(first(i):first(i + 1) - 1).
+    subroutine list_users(d, first, users)
+        type(dag_t), intent(in) :: d
+        integer, intent(out) :: first(d%n_nodes + 1)
+        integer, allocatable, intent(out) :: users(:)
+        integer :: next(d%n_nodes), i, j, node
+
+        first = 0
+        do i = 1, d%n_nodes
+            do j = 1, d%nodes(i)%n_edges
+                node = d%nodes(i)%edges(j)
+                first(node + 1) = first(node + 1) + 1
+            end do
+        end do
+        first(1) = 1
+        do i = 1, d%n_nodes
+            first(i + 1) = first(i + 1) + first(i)
+        end do
+        allocate (users(first(d%n_nodes + 1) - 1))
+        next = first(:d%n_nodes)
+        do i = 1, d%n_nodes
+            do j = 1, d%nodes(i)%n_edges
+                node = d%nodes(i)%edges(j)
+                users(next(node)) = i
+                next(node) = next(node) + 1
+            end do
+        end do
+    end subroutine list_users
 
     ! Emit graphviz dot representation.
     subroutine dag_to_dot(d, output)
