@@ -19,6 +19,7 @@ program test_dag
     call test_dag_to_dot(suite)
     call test_dag_levels(suite)
     call test_dag_growth_and_long_labels(suite)
+    call test_large_graph(suite)
     call test_suite_summary(suite)
     call test_suite_exit(suite)
 
@@ -352,5 +353,65 @@ contains
         call test_assert_equal_int(suite, n_levels, n, &
             'growth: levels follow the whole chain')
     end subroutine test_dag_growth_and_long_labels
+
+    subroutine test_large_graph(suite)
+        !! A graph with pseudo-random edges against its definition.
+        type(test_suite_t), intent(inout) :: suite
+        integer, parameter :: N = 700
+        type(dag_t) :: d
+        logical :: uses(N, N), reached(N), found
+        integer :: order(N), affected(N), position(N)
+        integer :: i, j, k, n_order, n_affected, state
+        logical :: has_cycle
+        character(len=12) :: label
+
+        call dag_init(d, 1)
+        do i = 1, N
+            write (label, '(a,i0)') 'unit_', i
+            found = dag_add_node(d, label) == i
+            if (.not. found) exit
+        end do
+        call test_assert(suite, found, 'large graph: nodes are numbered in order')
+        call test_assert_equal_int(suite, 0, dag_find_node(d, 'unit_'), &
+            'large graph: a part of a label is no label')
+        ! Edges go from a node to others behind it in the numbering, so the
+        ! order of the numbers is no valid order.
+        uses = .false.
+        state = 1
+        do i = 1, N - 1
+            do k = 1, 3
+                state = mod(state*171 + 11213, 53125)
+                j = i + 1 + mod(state, N - i)
+                uses(i, j) = .true.
+                call dag_add_edge(d, i, j)
+            end do
+        end do
+        call dag_topo_sort(d, order, n_order, has_cycle)
+        call test_assert(suite, n_order == N .and. .not. has_cycle, &
+            'large graph: every node is sorted')
+        position = 0
+        do i = 1, N
+            position(order(i)) = i
+        end do
+        call test_assert(suite, all(position > 0), 'large graph: each one once')
+        found = .true.
+        do i = 1, N
+            do j = 1, N
+                if (uses(i, j) .and. position(j) >= position(i)) found = .false.
+            end do
+        end do
+        call test_assert(suite, found, 'large graph: what a node uses comes first')
+
+        call dag_affected_set(d, [N/2, N - 5], 2, affected, n_affected)
+        reached = .false.
+        reached([N/2, N - 5]) = .true.
+        do i = N, 1, -1
+            if (any(uses(i, :) .and. reached)) reached(i) = .true.
+        end do
+        call test_assert_equal_int(suite, count(reached), n_affected, &
+            'large graph: number of affected nodes')
+        call test_assert(suite, all(reached(affected(:n_affected))), &
+            'large graph: affected nodes')
+    end subroutine test_large_graph
 
 end program test_dag
