@@ -12,7 +12,7 @@ auto-executables = true
 library = true
 
 [dependencies]
-fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "901e54a73a78abd5a8b37a70ee4dd7eff0612b10" }
+fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "dde042af9c3e4abd32f92e678f7a38a3e20a1602" }
 fortmcp = { git = "https://github.com/lazy-fortran/fortmcp.git", rev = "0c1a132e39704819c8f91a32dad995b4412cda87" }
 fortweb = { git = "https://github.com/lazy-fortran/fortweb.git", rev = "c45c4f94e0bb03dea824a07a597e26c2a6f20874" }
 
@@ -24,6 +24,11 @@ fx_test_fs = { path = "test-support/fx_test_fs" }
 name = "fx-mcp-server"
 source-dir = "app"
 main = "fx_mcp_server.f90"
+
+[[executable]]
+name = "fx-worker"
+source-dir = "app"
+main = "fx_worker_main.f90"
 
 [[test]]
 name = "test_fx_test"
@@ -101,3 +106,8 @@ main = "test_immutable_gc.f90"
 [[test]]
 name = "test_immutable_reuse"
 main = "test_immutable_reuse.f90"
+
+[[test]]
+name = "test_worker"
+source-dir = "test"
+main = "test_worker.f90"

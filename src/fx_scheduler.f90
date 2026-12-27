@@ -116,7 +116,8 @@ contains
     end subroutine scheduler_admit
 
     subroutine scheduler_add(s, task, limits, key, status)
-        !! The same task again is no second one.
+        !! The same task again is no second one. If it has a result, this comes
+        !! once more. If it ended otherwise, it runs again with these limits.
         type(scheduler_t), intent(inout) :: s
         type(task_t), intent(in) :: task
         type(task_limits_t), intent(in) :: limits
@@ -124,6 +125,7 @@ contains
         type(status_t), intent(out) :: status
         type(entry_t), allocatable :: grown(:)
         character(len=:), allocatable :: text
+        integer(int64) :: place
         integer :: i, code
 
         key = ''
@@ -144,7 +146,10 @@ contains
             end do
         end if
         key = sha256_string(text)
-        if (s%places%has(key)) return
+        if (s%places%get(key, place)) then
+            call add_again(s, int(place), limits)
+            return
+        end if
         call object_put_text(s%root, IMMUTABLE_BLOB, key, text, code)
         if (code /= IMMUTABLE_OK) then
             status = status_fail(STD_ERR_IO, 'add a task: cannot store it')
@@ -166,6 +171,25 @@ contains
         call s%places%set(key, int(s%n_tasks, int64))
         call append(s%waiting, s%n_waiting, s%n_tasks)
     end subroutine scheduler_add
+
+    subroutine add_again(s, task, limits)
+        type(scheduler_t), intent(inout) :: s
+        integer, intent(in) :: task
+        type(task_limits_t), intent(in) :: limits
+
+        associate (entry => s%tasks(task))
+            if (entry%state /= ENDED .or. any(s%done(:s%n_done) == task)) return
+            if (entry%report%ended == ENDED_RESULT) then
+                call append(s%done, s%n_done, task)
+                return
+            end if
+            entry%state = WAITING
+            entry%limits = limits
+            entry%attempts = 0
+            entry%failed_at = ''
+        end associate
+        call append(s%waiting, s%n_waiting, task)
+    end subroutine add_again
 
     pure integer function scheduler_open_tasks(s)
         !! Tasks that have not ended.
@@ -221,7 +245,7 @@ contains
             end if
         end if
         call find_answer(s, request, name, now, answer)
-        if (worker > 0 .and. .not. starts_with(request%target, '/value/')) &
+        if (worker > 0 .and. .not. (request%method == 'GET' .and. starts_with(request%target, '/value/'))) &
             call answer%set('Fx-Check', reply_check(s%workers(worker)%key, check, answer%status, answer%body))
     end subroutine scheduler_answer
 

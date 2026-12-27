@@ -289,6 +289,7 @@ contains
         type(http_message_t) :: answer
         type(ended_task_t) :: ended
         character(len=64) :: key
+        integer :: code
         character(len=*), parameter :: BROKEN = 'ended failure 6 broken'//LF
         call open(s)
         call add(s, 'fails', task_limits_t(), key)
@@ -314,6 +315,16 @@ contains
         call ask(s, 'POST /result', report_of(claim, 'ended limit memory'//LF), 300*SECOND, answer)
         call check(scheduler_next_ended(s, ended), 'a limit ends a task at once')
         call check(ended%report%ended == ENDED_LIMIT .and. ended%report%text == 'memory', 'and is named')
+        call add(s, 'grows', task_limits_t(memory=20), key)
+        call take(s, WISH, 300*SECOND, claim)
+        call check(claim%key == key .and. claim%limits%memory == 20, 'it runs again with a larger one')
+        call send_result(s, claim, 'grown', 300*SECOND, code)
+        call check(scheduler_next_ended(s, ended), 'and ends')
+        call add(s, 'grows', task_limits_t(memory=20), key)
+        call add(s, 'grows', task_limits_t(memory=20), key)
+        call check(scheduler_next_ended(s, ended), 'a known result comes at once')
+        call check(ended%report%ended == ENDED_RESULT .and. scheduler_open_tasks(s) == 0, 'without another run')
+        call check(.not. scheduler_next_ended(s, ended), 'and once')
     end subroutine failures
 
     subroutine two_results()
@@ -374,6 +385,13 @@ contains
         request%target = '/result'
         call scheduler_answer(s, request, 0_int64, answer)
         call check(answer%status == 401, 'the check of another path')
+        check_word = request_check(key, 'PUT /value/'//sha256_string(WISH), 'w1', 9_int64, WISH)
+        call signed('w1', '9', check_word, request)
+        request%method = 'PUT'
+        request%target = '/value/'//sha256_string(WISH)
+        call scheduler_answer(s, request, 0_int64, answer)
+        call test_assert_equal_str(suite, reply_check(key, check_word, 200, ''), answer%header('Fx-Check'), &
+            'a value that arrives is acknowledged with a check')
     end subroutine checks
 
     subroutine signed(worker, number, check_word, request)

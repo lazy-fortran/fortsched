@@ -1,8 +1,8 @@
 # Tasks for workers
 
 A scheduler hands out tasks over HTTP. A worker runs them and returns the results. This is version 1 of
-the bytes they exchange. `fx_task` reads and writes them, `fx_scheduler` and `fx_task_server` are the scheduler. The first worker is part of
-[FortOS](https://github.com/lazy-fortran/fortos/blob/main/design/CLOUD.md).
+the bytes they exchange. `fx_task` reads and writes them, `fx_scheduler` and `fx_task_server` are the scheduler, `fx_worker` is the worker for Linux. The other one is part of
+[FortOS](https://github.com/lazy-fortran/fortos/blob/main/design/WORKER.md).
 
 ## Use
 
@@ -15,6 +15,23 @@ call task_server_wait(server, ended, found, status)           ! ended%key, ended
 
 The program that has the tasks runs the server itself. Without `address` only this computer can connect, and no key is needed.
 A task goes to three workers at most. It waits ten seconds before it returns to a worker where it failed.
+Adding a task again is no second task: a result it has comes once more, and after a limit or three failures it runs again with the new limits.
+
+A worker on Linux runs one job at a time. Several can share a folder, which keeps the files of tasks for the next ones:
+
+```sh
+FX_WORKER_KEY=... fx-worker 192.168.1.5 8000 /var/tmp/fx w1
+```
+
+| Property of the Linux worker | |
+|---|---|
+| Surroundings | the job sees its folder as `/` through `job%root` of fortstd, which needs user namespaces |
+| Time, memory, bytes written | looked at every 2 ms at first, then every 50 ms, so a job can exceed a limit by what it uses in between |
+| Memory | sum of the peaks of its processes |
+| Lost claim | the job is stopped and nothing is reported |
+| Crash of the worker | the job ends with it, the next worker in this folder removes the rest |
+| Scheduler that does not answer | the worker ends after ten minutes |
+| Largest value | any size to the worker, in parts of 64 MiB. 1 GiB back |
 
 ## Notation
 
