@@ -12,9 +12,9 @@ auto-executables = true
 library = true
 
 [dependencies]
-fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "dde042af9c3e4abd32f92e678f7a38a3e20a1602" }
+fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "5815657090b5c03c7c0ae5805435f6c8dba92eb2" }
 fortmcp = { git = "https://github.com/lazy-fortran/fortmcp.git", rev = "0c1a132e39704819c8f91a32dad995b4412cda87" }
-fortweb = { git = "https://github.com/lazy-fortran/fortweb.git", rev = "52cfa50a5f2845bfa7d69ed67345c60ec9e7bec2" }
+fortweb = { git = "https://github.com/lazy-fortran/fortweb.git", rev = "d9f3d2d5fdd4c3a39fdb1c5f9aa692be1016a12d" }
 
 [dev-dependencies]
 fx_mcp_test_os = { path = "test-support/fx_mcp_test_os" }

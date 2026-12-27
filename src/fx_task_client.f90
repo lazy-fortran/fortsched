@@ -3,13 +3,13 @@ module fx_task_client
     !! again when it breaks, repeated requests, and the check of messages.
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_hash, only: sha256_string
-    use fortstd_network, only: connection_t, network_close, network_connect, network_receive, network_send
     use fortstd_status, only: status_t, status_fail, STD_ERR_ARGUMENT, STD_ERR_DENIED, STD_ERR_IO, &
         STD_ERR_NOT_FOUND
     use fortstd_string, only: starts_with, str
     use fortstd_system, only: time_now, time_sleep, time_steady
-    use fortweb_message, only: http_message_t, http_parser_t, request_text, PARSER_HAS_MESSAGE, &
-        PARSER_NEEDS_MORE
+    use fortweb_client, only: web_client_t, web_client_open => client_open, web_client_ask => client_ask, &
+        web_client_close => client_close
+    use fortweb_message, only: http_message_t
     use fx_task, only: is_task_id, reply_check, request_check
     implicit none
     private
@@ -20,12 +20,9 @@ module fx_task_client
     integer(int64), parameter, public :: LARGEST_PART = 67108864_int64      ! bytes of a value in one answer
 
     type, public :: task_client_t
-        character(len=:), allocatable, private :: host, name, key
-        integer, private :: port = 0
+        character(len=:), allocatable, private :: name, key
         integer(int64), private :: number = 0
-        logical, private :: is_open = .false.
-        type(connection_t), private :: connection
-        type(http_parser_t), private :: parser
+        type(web_client_t), private :: web
     end type task_client_t
 
 contains
@@ -39,8 +36,8 @@ contains
         type(status_t), intent(out) :: status
         character(len=*), intent(in), optional :: name, key
 
-        client%host = host
-        client%port = port
+        call web_client_open(client%web, host, port)
+        client%web%most_body = LARGEST_PART
         client%name = ''
         client%key = ''
         if (.not. present(key)) return
@@ -85,10 +82,8 @@ contains
 
     subroutine client_close(client)
         type(task_client_t), intent(inout) :: client
-        type(status_t) :: closing
 
-        if (client%is_open) call network_close(client%connection, closing)
-        client%is_open = .false.
+        call web_client_close(client%web)
     end subroutine client_close
 
     subroutine ask(client, action, body, range, reply, status, limit)
@@ -103,9 +98,9 @@ contains
         deadline = time_steady() + limit
         pause = SECOND
         do
-            was_open = client%is_open
+            was_open = client%web%is_open
             call try(client, action, body, range, reply, status, deadline)
-            if (.not. status%ok() .or. reply%is_last) call client_close(client)
+            if (.not. status%ok()) call client_close(client)
             if (status%ok() .and. reply%status < 500) exit
             ! the other side may close a connection that rests, without a reason to wait
             if (was_open .and. .not. status%ok()) cycle
@@ -132,18 +127,9 @@ contains
         type(status_t), intent(out) :: status
         integer(int64), intent(in) :: deadline
         type(http_message_t) :: request
-        type(status_t) :: receiving
-        character(len=:), allocatable :: text
         character(len=64) :: check
-        integer :: state, space
+        integer :: space
 
-        reply%body = ''
-        if (.not. client%is_open) then
-            call network_connect(client%connection, client%host, client%port, status, rest())
-            if (.not. status%ok()) return
-            client%is_open = .true.
-            client%parser = http_parser_t(most_body=LARGEST_PART, answers=.true.)
-        end if
         space = index(action, ' ')
         request%method = action(:space - 1)
         request%target = action(space + 1:)
@@ -157,38 +143,13 @@ contains
             call request%set('Fx-Number', str(client%number))
             call request%set('Fx-Check', check)
         end if
-        call request_text(request, client%host//':'//str(client%port), text)
-        call network_send(client%connection, text, status, rest())
-        if (.not. status%ok()) return
-        do
-            call client%parser%next(reply, state)
-            if (state /= PARSER_NEEDS_MORE) exit
-            call network_receive(client%connection, text, receiving, rest())
-            if (.not. receiving%ok()) then
-                status = receiving
-                return
-            end if
-            if (len(text) == 0) then
-                call client%parser%finish(reply, state)
-                exit
-            end if
-            call client%parser%add(text)
-        end do
-        if (state /= PARSER_HAS_MESSAGE) then
-            status = status_fail(STD_ERR_IO, action//': no whole answer')
-            return
-        end if
+        call web_client_ask(client%web, request, reply, status, max(0_int64, deadline - time_steady()))
         if (.not. allocated(reply%body)) reply%body = ''
+        if (.not. status%ok()) return
         ! the hash covers a value, and nobody without the key can say 401 about anything else
         if (len(client%key) == 0 .or. starts_with(action, 'GET ') .or. reply%status == 401) return
         if (reply%header('fx-check') /= reply_check(client%key, check, reply%status, reply%body)) &
             status = status_fail(STD_ERR_DENIED, action//': the answer has a wrong check')
-
-    contains
-
-        integer(int64) function rest()
-            rest = max(0_int64, deadline - time_steady())
-        end function rest
     end subroutine try
 
 end module fx_task_client

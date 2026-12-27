@@ -451,7 +451,8 @@ contains
         call task_server_wait(server, ended, found, status, SECOND/5)
         call check(.not. found .and. status%ok(), 'no other one')
         call network_receive(connection, got, status, 5*SECOND)
-        call check(starts_with(got, 'HTTP/1.1 200 OK'//CR//'Connection: close'//CR), 'the last answer')
+        call check(starts_with(got, 'HTTP/1.1 200 OK'//CR) .and. index(got, CR//'Connection: close'//CR) > 0, &
+            'the last answer')
         call network_receive(connection, got, status, 5*SECOND)
         call check(status%ok() .and. len(got) == 0, 'then the server hangs up')
         call network_close(connection, status)
