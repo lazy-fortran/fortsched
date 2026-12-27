@@ -26,7 +26,7 @@ program test_action_result_store
         action_result_put_blob, action_result_publish, &
         action_result_materialize_blob, ACTION_RESULT_OK, &
         ACTION_RESULT_CONFLICT, ACTION_RESULT_QUARANTINED, &
-        ACTION_RESULT_MISSING, ACTION_RESULT_CORRUPT, ACTION_RESULT_IO_ERROR, &
+        ACTION_RESULT_MISSING, ACTION_RESULT_CORRUPT, &
         action_result_action_key, action_result_action_key_parts, &
         action_result_compile_action_key
     implicit none

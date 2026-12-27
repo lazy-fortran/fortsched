@@ -71,8 +71,7 @@ program test_immutable_batch
     use fx_test_fs, only: fx_test_temp_root, fx_test_remove_tree
     use fx_immutable_store, only: immutable_store_t, IMMUTABLE_OK, &
         IMMUTABLE_INVALID, IMMUTABLE_BLOB, immutable_tree_entry_t, &
-        immutable_store_init, immutable_store_verify_blob, &
-        immutable_store_blob_path
+        immutable_store_init, immutable_store_verify_blob
     use fx_immutable_tree, only: immutable_store_put_tree, &
         immutable_store_verify_tree
     use fx_immutable_batch, only: immutable_batch_t, immutable_batch_begin, &

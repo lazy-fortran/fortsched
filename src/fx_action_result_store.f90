@@ -15,7 +15,7 @@ module fx_action_result_store
         immutable_id_valid, immutable_manifest_parse, &
         immutable_entries_canonical, immutable_manifest_encode
     use fx_immutable_store, only: immutable_store_t, immutable_store_init, &
-        immutable_store_put_blob, immutable_store_hash_file, &
+        immutable_store_put_blob, &
         immutable_store_materialize_blob_ephemeral, IMMUTABLE_MATERIALIZE_AUTO
     use fx_immutable_tree, only: immutable_store_put_tree, &
         immutable_store_verify_entries

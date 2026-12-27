@@ -4,8 +4,7 @@ program test_path
         test_assert, test_assert_equal_str
     use fx_path, only: path_join, path_dirname, path_basename, &
         path_extension, path_stem, path_strip_prefix, &
-        path_normalize, path_is_absolute, path_relative, &
-        path_exists, path_is_dir, path_is_file
+        path_normalize, path_is_absolute, path_relative
     implicit none
 
     type(test_suite_t) :: suite

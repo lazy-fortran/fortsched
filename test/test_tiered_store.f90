@@ -2,7 +2,7 @@ program test_tiered_store
     !! RAM-first tiering: a new result stays in RAM, a probe writes nothing to
     !! disk, a restore proves reuse and persists the result, and after losing
     !! the RAM tier a disk hit is served and copied back into RAM.
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_long_long, c_null_char
+    use, intrinsic :: iso_c_binding, only: c_char, c_long_long, c_null_char
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_suite_summary, test_suite_exit

@@ -4,7 +4,7 @@ program test_immutable_store
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_assert_equal_str, test_suite_summary, &
         test_suite_exit
-    use fortstd_hash, only: sha256_string, sha256_file
+    use fortstd_hash, only: sha256_string
     use fx_immutable_store, only: immutable_store_t, immutable_tree_entry_t, &
         IMMUTABLE_OK, IMMUTABLE_MISSING, IMMUTABLE_CORRUPT, &
         IMMUTABLE_INVALID, IMMUTABLE_UNSUPPORTED, IMMUTABLE_BLOB, &

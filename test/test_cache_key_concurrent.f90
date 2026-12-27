@@ -15,11 +15,9 @@ program test_cache_key_concurrent
     !! a single-threaded reference. It is a real stress test only when built
     !! with OpenMP (-fopenmp); without it the parallel region collapses to one
     !! thread and the digest-correctness assertions still run.
-    use, intrinsic :: iso_fortran_env, only: error_unit
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_str, test_suite_summary, test_suite_exit
-    use fx_cache_key, only: HASH_LEN, cache_digest, cache_file_digest, &
-        cache_key_for, cache_source_tree_hash
+    use fx_cache_key, only: HASH_LEN, cache_digest, cache_file_digest
     implicit none
 
     type(test_suite_t) :: suite

@@ -2,7 +2,6 @@ module fx_task_client
     !! The requests of a worker by doc/TASKS.md: one connection that is opened
     !! again when it breaks, repeated requests, and the check of messages.
     use, intrinsic :: iso_fortran_env, only: int64
-    use fortstd_hash, only: sha256_string
     use fortstd_status, only: status_t, status_fail, STD_ERR_ARGUMENT, STD_ERR_DENIED, STD_ERR_IO, &
         STD_ERR_NOT_FOUND
     use fortstd_string, only: starts_with, str

@@ -6,7 +6,7 @@ program test_action_cache
         cache_source_tree_hash, cache_set_file_hash_hook, &
         cache_clear_file_hash_hook
     use fx_cache, only: cache_init
-    use fx_cache_key, only: cache_file_content_key, cache_digest, cache_key_for
+    use fx_cache_key, only: cache_file_content_key, cache_key_for
     use fx_proc, only: proc_exec, proc_result_t
     use fx_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_preview, action_result_file_mode, &
