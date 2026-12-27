@@ -14,7 +14,7 @@ library = true
 [dependencies]
 fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "dde042af9c3e4abd32f92e678f7a38a3e20a1602" }
 fortmcp = { git = "https://github.com/lazy-fortran/fortmcp.git", rev = "0c1a132e39704819c8f91a32dad995b4412cda87" }
-fortweb = { git = "https://github.com/lazy-fortran/fortweb.git", rev = "c45c4f94e0bb03dea824a07a597e26c2a6f20874" }
+fortweb = { git = "https://github.com/lazy-fortran/fortweb.git", rev = "52cfa50a5f2845bfa7d69ed67345c60ec9e7bec2" }
 
 [dev-dependencies]
 fx_mcp_test_os = { path = "test-support/fx_mcp_test_os" }
