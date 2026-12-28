@@ -5,6 +5,20 @@ Fx supplies reusable infrastructure for Fo and other consumers. Apply
 choose the smallest adequate design and defer internal architecture until needed.
 Public consumer contracts and independently correct behavior remain binding.
 
+## Role in the stack
+
+The [architecture](https://github.com/lazy-fortran/.github/blob/main/ARCHITECTURE.md) gives fx one subject: tasks. It keeps the dependencies of tasks, claims, budgets and the choice of a place, and starts work.
+
+- [ ] The store moves out. fx asks for values and names through six operations (add, read, list and remove a value, read a name, change several names or none), and the program that uses fx supplies them.
+      fo and fx's own tests supply a folder first, then the store of [dat](https://github.com/lazy-fortran/dat). `fx_immutable_*`, `fx_store_*`, `fx_cache*` and `fx_tiered_store` are deleted here afterwards.
+- [ ] Tasks and claims are entries in a log of names, so that the list survives the loss of a machine. A claim has a number that only grows, and a result with an old one is refused.
+- [ ] A place for a task is chosen by measured cost: where its values lie, free cores, memory, GPU, waiting time, class of the task.
+- [ ] A group of tasks starts together or not at all, as MPI needs it.
+- [ ] Slurm as a place that runs tasks.
+- [ ] The usual commands of Slurm as a view: `sbatch` with `#SBATCH`, `srun`, `squeue`, `scancel`. An unknown option is an error.
+
+Two schedulers never own the same machine. New code for storage is not added here.
+
 ## Current priorities
 
 - Support the working Fo resident loop with cheap correct storage/cache use
