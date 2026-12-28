@@ -12,6 +12,8 @@ The [architecture](https://github.com/lazy-fortran/.github/blob/main/ARCHITECTUR
 - [ ] The store moves out. fx asks for values and names through six operations (add, read, list and remove a value, read a name, change several names or none), and the program that uses fx supplies them.
       fo and fx's own tests supply a folder first, then the store of [dat](https://github.com/lazy-fortran/dat). `fx_immutable_*`, `fx_store_*`, `fx_cache*` and `fx_tiered_store` are deleted here afterwards.
 - [ ] Tasks and claims are entries in a log of names, so that the list survives the loss of a machine. A claim has a number that only grows, and a result with an old one is refused.
+- [ ] A task can hand in a saved state while it is not finished, by an agreed exit code as in HTCondor or through a file. The next claim starts from it.
+- [ ] A machine can be emptied: no new tasks, a warning with time to save, then the claims end.
 - [ ] A place for a task is chosen by measured cost: where its values lie, free cores, memory, GPU, waiting time, class of the task.
 - [ ] A group of tasks starts together or not at all, as MPI needs it.
 - [ ] Slurm as a place that runs tasks.
