@@ -1,5 +1,5 @@
 program test_lsp_did_change
-    use fx_lsp, only: lsp_parse_did_change
+    use fortsched_lsp, only: lsp_parse_did_change
     implicit none
 
     integer :: failures

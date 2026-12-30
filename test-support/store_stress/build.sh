@@ -1,5 +1,5 @@
 #!/bin/bash
-# build.sh FX_CHECKOUT DEPENDENCIES OUT_DIR: build store_stress with plain
+# build.sh FORTSCHED_CHECKOUT DEPENDENCIES OUT_DIR: build store_stress with plain
 # gcc/gfortran (no fpm), for Linux hosts that only have a compiler.
 # DEPENDENCIES holds fortstd and fortrt, like build/dependencies after a build
 # with fpm. Module order is found by repeated passes.

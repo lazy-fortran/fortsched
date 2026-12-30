@@ -11,9 +11,9 @@ program store_stress
     !! is a wrong hit and is reported as WRONG. verify checks every key once.
     use, intrinsic :: iso_fortran_env, only: int64, output_unit
     use fortstd_system, only: time_now
-    use fx_proc, only: proc_pid
-    use fx_immutable_manifest, only: immutable_tree_entry_t
-    use fx_action_result_store, only: action_result_store_t, &
+    use fortsched_proc, only: proc_pid
+    use fortsched_immutable_manifest, only: immutable_tree_entry_t
+    use fortsched_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_lookup, &
         action_result_publish_files, action_result_materialize_blob, &
         action_result_evict, action_result_evict_stats_t, &

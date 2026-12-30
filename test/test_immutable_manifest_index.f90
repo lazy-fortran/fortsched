@@ -1,8 +1,8 @@
 program test_immutable_manifest_index
-    use fx_immutable_manifest, only: immutable_tree_entry_t, &
+    use fortsched_immutable_manifest, only: immutable_tree_entry_t, &
         immutable_entries_canonical, &
         immutable_manifest_serialize, IMMUTABLE_BLOB
-    use fx_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_INVALID
+    use fortsched_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_INVALID
     use fortstd_hash, only: sha256_string
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_assert_equal_str, &

@@ -1,9 +1,9 @@
 program action_restore_parallel_oracle
     use, intrinsic :: iso_c_binding, only: c_int
-    use fx_action_cache, only: cache_t, cache_store_action, &
+    use fortsched_action_cache, only: cache_t, cache_store_action, &
         cache_restore_action
-    use fx_cache, only: cache_init
-    use fx_cache_fs, only: cache_ensure_dir
+    use fortsched_cache, only: cache_init
+    use fortsched_cache_fs, only: cache_ensure_dir
     implicit none
 
     interface
@@ -28,7 +28,7 @@ program action_restore_parallel_oracle
     call get_environment_variable('TMPDIR', temporary_root, status=ierr)
     if (ierr /= 0 .or. len_trim(temporary_root) == 0) temporary_root = '/var/tmp'
     write (pid_text, '(I0)') c_getpid()
-    root = trim(temporary_root)//'/fx_action_restore_parallel_oracle-'// &
+    root = trim(temporary_root)//'/fortsched_action_restore_parallel_oracle-'// &
         trim(pid_text)
     call cache_ensure_dir(trim(root)//'/src', ierr)
     if (ierr /= 0) error stop 'could not create oracle source directory'

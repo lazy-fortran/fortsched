@@ -1,10 +1,10 @@
 module action_publication_oracle
     use, intrinsic :: iso_c_binding, only: c_int64_t
     use fortstd_system, only: file_t
-    use fx_proc, only: proc_pid
-    use fx_action_result_store, only: action_result_action_key
-    use fx_test_fs, only: fx_test_mkdir_p, fx_test_lock, fx_test_unlock
-    use fx_test_process, only: test_process_identity, test_process_sleep_ms, &
+    use fortsched_proc, only: proc_pid
+    use fortsched_action_result_store, only: action_result_action_key
+    use fortsched_test_fs, only: fortsched_test_mkdir_p, fortsched_test_lock, fortsched_test_unlock
+    use fortsched_test_process, only: test_process_identity, test_process_sleep_ms, &
         test_process_wait_once
     implicit none
     private
@@ -32,9 +32,9 @@ contains
         probe%root = root
         probe%key = action_result_action_key(action)
         directory = trim(root)//'/actions/sha256/'//probe%key(1:2)
-        ierr = fx_test_mkdir_p(directory)
+        ierr = fortsched_test_mkdir_p(directory)
         if (ierr /= 0) return
-        ierr = fx_test_lock(directory//'/'//probe%key//'.lock', probe%action_lock)
+        ierr = fortsched_test_lock(directory//'/'//probe%key//'.lock', probe%action_lock)
         probe%locked = ierr == 0
     end subroutine publication_probe_lock
 
@@ -95,7 +95,7 @@ contains
         call verify_identity(probe, ierr)
         if (ierr /= 0) return
         if (probe%locked) then
-            unlock_error = fx_test_unlock(probe%action_lock)
+            unlock_error = fortsched_test_unlock(probe%action_lock)
             probe%locked = .false.
             if (unlock_error /= 0) then
                 ierr = unlock_error
@@ -108,7 +108,7 @@ contains
         type(publication_probe_t), intent(inout) :: probe
         integer :: ignored
 
-        if (probe%locked) ignored = fx_test_unlock(probe%action_lock)
+        if (probe%locked) ignored = fortsched_test_unlock(probe%action_lock)
         probe%locked = .false.
     end subroutine publication_probe_unlock
 

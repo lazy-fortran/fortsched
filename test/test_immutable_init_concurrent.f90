@@ -1,9 +1,9 @@
 program test_immutable_init_concurrent
     use, intrinsic :: iso_c_binding, only: c_char, c_null_char
-    use fx_immutable_store, only: immutable_store_t, immutable_store_init, &
+    use fortsched_immutable_store, only: immutable_store_t, immutable_store_init, &
         IMMUTABLE_OK
-    use fx_proc, only: proc_pid
-    use fx_test_fs, only: fx_test_temp_root, fx_test_remove_tree
+    use fortsched_proc, only: proc_pid
+    use fortsched_test_fs, only: fortsched_test_temp_root, fortsched_test_remove_tree
     implicit none
 
     integer, parameter :: workers = 8, repetitions = 128
@@ -13,7 +13,7 @@ program test_immutable_init_concurrent
     type(immutable_store_t) :: store
     integer :: i, j, ierr, failures(workers), n
 
-    ierr = fx_test_temp_root(scratch, len(scratch))
+    ierr = fortsched_test_temp_root(scratch, len(scratch))
     if (ierr /= 0) error stop 'cannot resolve scratch directory'
     n = index(scratch, c_null_char) - 1
     write(pid, '(I0)') proc_pid()
@@ -34,7 +34,7 @@ program test_immutable_init_concurrent
         end do
     end do
     !$omp end parallel do
-    ierr = fx_test_remove_tree(trim(root))
+    ierr = fortsched_test_remove_tree(trim(root))
     if (ierr /= 0) error stop 'cannot clean owned scratch'
     if (sum(failures) /= 0) error stop 'concurrent initialization changed a root'
     print '(A,I0)', 'PASS immutable initializations: ', workers*repetitions

@@ -5,7 +5,7 @@ program test_mcp_system
         mcp_input_buffered
     use fortmcp, only: MCP_FRAME_BARE_JSON, MCP_FRAME_CONTENT_LENGTH
     use mcp_test_json, only: document_t,parse_json,child,string_is,atom_is,array_size
-    use fx_test_process, only: test_process_t, test_process_spawn_piped, &
+    use fortsched_test_process, only: test_process_t, test_process_spawn_piped, &
         test_process_is_executable, test_process_write, test_process_read, &
         test_process_close
     implicit none
@@ -26,13 +26,13 @@ program test_mcp_system
         call timed_reader(trim(requested) == 'framed')
         stop
     end if
-    if(len_trim(requested)==0) call get_environment_variable('FX_MCP_SERVER',requested)
+    if(len_trim(requested)==0) call get_environment_variable('FORTSCHED_MCP_SERVER',requested)
     call find_server(trim(requested),server,server_found)
     if(.not.server_found) then
-        write(*,'(A)') 'FAIL: exact sibling fx-mcp-server is missing or not executable'
+        write(*,'(A)') 'FAIL: exact sibling fortsched-mcp-server is missing or not executable'
         stop 1
     end if
-    write(*,'(A)') 'fx MCP independent Fortran process oracle'
+    write(*,'(A)') 'fortsched MCP independent Fortran process oracle'
     call run_mode(trim(server),.true.)
     call run_mode(trim(server),.false.)
     call run_timed_reader(.false.)
@@ -163,11 +163,11 @@ contains
         if(slash<=1) return
         dir_length=slash-1
         if(ends_with(test_binary(:dir_length),'/build/fo/bin')) then
-            sibling=test_binary(:dir_length)//'/fx-mcp-server'
+            sibling=test_binary(:dir_length)//'/fortsched-mcp-server'
         else if(ends_with(test_binary(:dir_length),'/test')) then
-            sibling=test_binary(:dir_length-5)//'/app/fx-mcp-server'
+            sibling=test_binary(:dir_length-5)//'/app/fortsched-mcp-server'
         else
-            sibling=test_binary(:dir_length)//'/fx-mcp-server'
+            sibling=test_binary(:dir_length)//'/fortsched-mcp-server'
         end if
         if(len_trim(requested)>0) then
             path=requested
@@ -216,7 +216,7 @@ contains
         block
             integer :: info
             info=child(d,result,'serverInfo')
-            call check(string_is(d,child(d,info,'name'),'fx'),'initialize identifies fx server')
+            call check(string_is(d,child(d,info,'name'),'fortsched'),'initialize identifies fortsched server')
             call check(string_is(d,child(d,info,'version'),'0.1.0'),'initialize reports server version')
         end block
 
@@ -231,9 +231,9 @@ contains
         call check(atom_is(d,child(d,1,'id'),'3'),'notification has no response ahead of tools/list')
         call check(array_size(d,tools)>0,'tools/list contains at least one tool')
 
-        call send_request(s,'{"jsonrpc":"2.0","method":"tools/call","params":{"name":"fx","arguments":{"action":"check"}}}',framed)
+        call send_request(s,'{"jsonrpc":"2.0","method":"tools/call","params":{"name":"fortsched","arguments":{"action":"check"}}}',framed)
         call send_request(s,'{"jsonrpc":"2.0","id":4,"method":"tools/call",'// &
-            '"params":{"name":"fx","arguments":{"action":"status"}}}',framed)
+            '"params":{"name":"fortsched","arguments":{"action":"status"}}}',framed)
         call receive_response(s,framed,response); call parse_json(response,d)
         call check(atom_is(d,child(d,1,'id'),'4').and.child(d,1,'result')>0, &
             'tools/call notification is silent and request ID is retained')
@@ -287,7 +287,7 @@ contains
         character(len=12)::idtxt
         write(idtxt,'(I0)') id
         pre='{"jsonrpc":"2.0","id":'//trim(idtxt)//',"method":"tools/call",'// &
-            '"params":{"name":"fx","arguments":{"action":"status","payload":"'
+            '"params":{"name":"fortsched","arguments":{"action":"status","payload":"'
         suf='"}}}'
         out=pre//repeat('x',max(0,target-len(pre)-len(suf)))//suf
         nbytes=len(out)

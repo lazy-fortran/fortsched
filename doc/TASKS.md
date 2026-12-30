@@ -1,7 +1,7 @@
 # Tasks for workers
 
 A scheduler hands out tasks over HTTP. A worker runs them and returns the results. This is version 1 of
-the bytes they exchange. `fx_task` reads and writes them, `fx_scheduler` and `fx_task_server` are the scheduler, `fx_worker` is the worker for Linux. The other one is part of
+the bytes they exchange. `fortsched_task` reads and writes them, `fortsched_scheduler` and `fortsched_task_server` are the scheduler, `fortsched_worker` is the worker for Linux. The other one is part of
 [FortOS](https://github.com/lazy-fortran/fortos/blob/main/design/WORKER.md).
 
 ## Use
@@ -20,7 +20,7 @@ Adding a task again is no second task: a result it has comes once more, and afte
 A worker on Linux runs one job at a time. Several can share a folder, which keeps the files of tasks for the next ones:
 
 ```sh
-FX_WORKER_KEY=... fx-worker 192.168.1.5 8000 /var/tmp/fx w1
+FORTSCHED_WORKER_KEY=... fortsched-worker 192.168.1.5 8000 /var/tmp/fortsched w1
 ```
 
 | Property of the Linux worker | |
@@ -195,9 +195,9 @@ with other bytes is kept beside the first, and the task is marked as not repeata
 At its start a worker receives a name (as `ID`) and a secret key of 32 bytes. Each request then has three more header lines:
 
 ```text
-Fx-Worker: ID
-Fx-Number: N             greater than in every earlier request of this worker
-Fx-Check: C              64 lower-case hexadecimal digits
+Fortsched-Worker: ID
+Fortsched-Number: N             greater than in every earlier request of this worker
+Fortsched-Check: C              64 lower-case hexadecimal digits
 ```
 
 `C` is the HMAC-SHA-256 ([RFC 2104](https://www.rfc-editor.org/rfc/rfc2104)) with this key over
@@ -210,7 +210,7 @@ N
 HASH                     of the body, also of an empty one
 ```
 
-An answer has the header line `Fx-Check` with the HMAC over
+An answer has the header line `Fortsched-Check` with the HMAC over
 
 ```text
 reply

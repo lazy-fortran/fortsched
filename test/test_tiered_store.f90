@@ -6,15 +6,15 @@ program test_tiered_store
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_suite_summary, test_suite_exit
-    use fx_proc, only: proc_pid
-    use fx_test_fs, only: fx_test_mkdir_p, fx_test_remove_tree, fx_test_temp_root, &
-        fx_test_set_variable
-    use fx_immutable_store, only: immutable_tree_entry_t
-    use fx_action_result_store, only: action_result_store_t, &
+    use fortsched_proc, only: proc_pid
+    use fortsched_test_fs, only: fortsched_test_mkdir_p, fortsched_test_remove_tree, fortsched_test_temp_root, &
+        fortsched_test_set_variable
+    use fortsched_immutable_store, only: immutable_tree_entry_t
+    use fortsched_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_publish_files, &
         action_result_lookup, action_result_evict, action_result_evict_stats_t, &
         ACTION_RESULT_OK
-    use fx_tiered_store, only: tiered_read_store, tiered_write_store, &
+    use fortsched_tiered_store, only: tiered_read_store, tiered_write_store, &
         tiered_key, tiered_flush, TIER_RAM, TIER_DISK, TIER_NONE
     implicit none
 
@@ -27,16 +27,16 @@ program test_tiered_store
     character(len=64) :: result_id
     integer :: ierr, tier, unit, end_path
 
-    call test_suite_init(suite, 'fx_tiered_store')
+    call test_suite_init(suite, 'fortsched_tiered_store')
     scratch = c_null_char
-    ierr = fx_test_temp_root(scratch, 512)
+    ierr = fortsched_test_temp_root(scratch, 512)
     end_path = index(scratch, c_null_char)
     write (root, '(a,i0)') scratch(1:end_path - 1)//'/fx-tiered-', proc_pid()
     disk_root = trim(root)//'/disk'
     ram_root = trim(root)//'/ram'
-    ierr = fx_test_mkdir_p(trim(root))
-    ierr = fx_test_set_variable('FX_CACHE_RAM_DIR', ram_root)
-    ierr = fx_test_set_variable('FX_CACHE_RAM_MAX_SIZE', '64M')
+    ierr = fortsched_test_mkdir_p(trim(root))
+    ierr = fortsched_test_set_variable('FX_CACHE_RAM_DIR', ram_root)
+    ierr = fortsched_test_set_variable('FX_CACHE_RAM_MAX_SIZE', '64M')
 
     source(1) = trim(root)//'/object.o'
     open (newunit=unit, file=trim(source(1)), status='replace', action='write')
@@ -63,7 +63,7 @@ program test_tiered_store
     call tiered_flush()
     call test_assert(suite, on_disk(), 'a flush persists the reused result to disk')
 
-    ierr = fx_test_remove_tree(trim(ram_root))
+    ierr = fortsched_test_remove_tree(trim(ram_root))
     call tiered_read_store(trim(disk_root), 'key-1', .true., store, tier, ierr)
     call test_assert_equal_int(suite, TIER_DISK, tier, &
         'after losing RAM the disk tier serves the result')
@@ -77,7 +77,7 @@ program test_tiered_store
     call test_flush_keeps_deleted_store_deleted()
     call test_flush_leaves_foreign_queues()
 
-    ierr = fx_test_remove_tree(trim(root))
+    ierr = fortsched_test_remove_tree(trim(root))
     call test_suite_summary(suite)
     call test_suite_exit(suite)
 
@@ -85,7 +85,7 @@ contains
 
     subroutine test_flush_leaves_foreign_queues()
         !! A flush writes only what this process queued. Results queued by
-        !! another process, or in the shared queue of an older fx, stay in RAM:
+        !! another process, or in the shared queue of an older fortsched, stay in RAM:
         !! writing them would touch stores this process never opened.
         type(action_result_store_t) :: foreign_ram, foreign_disk
         type(immutable_tree_entry_t), allocatable :: hits(:)
@@ -127,7 +127,7 @@ contains
             source, entry, result_id, ierr)
         call tiered_read_store(trim(gone_root), 'gone', .true., ram, tier, ierr)
         call test_assert_equal_int(suite, TIER_RAM, tier, 'the reused result is queued')
-        ierr = fx_test_remove_tree(trim(root)//'/gone')
+        ierr = fortsched_test_remove_tree(trim(root)//'/gone')
         call tiered_flush()
         inquire (file=trim(root)//'/gone/.', exist=exists)
         call test_assert(suite, .not. exists, &
@@ -143,7 +143,7 @@ contains
         character(len=32) :: name
         integer :: i, n_kept
 
-        ierr = fx_test_remove_tree(trim(ram_root))
+        ierr = fortsched_test_remove_tree(trim(ram_root))
         call tiered_write_store(trim(disk_root), store, ierr)
         call publish_payload(store, 'hot', 1)
         call tiered_read_store(trim(disk_root), 'hot', .true., ram, tier, ierr)

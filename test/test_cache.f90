@@ -1,5 +1,5 @@
 program test_cache
-    use fx_cache, only: cache_t, cache_init, cache_key, cache_has, &
+    use fortsched_cache, only: cache_t, cache_init, cache_key, cache_has, &
         cache_store, cache_restore, cache_store_bytes, &
         cache_restore_bytes, cache_evict, cache_gc, &
         cache_stats
@@ -7,13 +7,13 @@ program test_cache
         test_assert_equal_int, test_assert_equal_str, &
         test_suite_summary, test_suite_exit
     use, intrinsic :: iso_fortran_env, only: int64
-    use fx_test_time, only: set_mtime, unix_time
-    use fx_test_fs, only: fx_test_mkdir_p, fx_test_remove_tree
+    use fortsched_test_time, only: set_mtime, unix_time
+    use fortsched_test_fs, only: fortsched_test_mkdir_p, fortsched_test_remove_tree
     implicit none
 
     type(test_suite_t) :: suite
 
-    call test_suite_init(suite, 'fx_cache')
+    call test_suite_init(suite, 'fortsched_cache')
     call test_cache_init(suite)
     call test_cache_key_separator(suite)
     call test_cache_key_empty_input(suite)
@@ -367,14 +367,14 @@ contains
         character(len=*), intent(in) :: path
         integer :: ierr
 
-        ierr = fx_test_remove_tree(path)
+        ierr = fortsched_test_remove_tree(path)
         if (ierr /= 0) error stop 'fixture tree removal failed'
     end subroutine cleanup_tree
 
     subroutine ensure_dir(path, ierr)
         character(len=*), intent(in) :: path
         integer, intent(out) :: ierr
-        ierr = fx_test_mkdir_p(path)
+        ierr = fortsched_test_mkdir_p(path)
     end subroutine ensure_dir
 
     subroutine write_text_file(path, text, ierr)
@@ -583,7 +583,7 @@ contains
 
         counter = counter + 1
         write(counter_text, '(I0)') counter
-        path = '/var/tmp/fx cache;$(fixture)-' // trim(tag) // '-' // &
+        path = '/var/tmp/fortsched cache;$(fixture)-' // trim(tag) // '-' // &
             trim(counter_text)
     end function temp_root
 

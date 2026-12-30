@@ -5,7 +5,7 @@ program test_immutable_store
         test_assert_equal_int, test_assert_equal_str, test_suite_summary, &
         test_suite_exit
     use fortstd_hash, only: sha256_string
-    use fx_immutable_store, only: immutable_store_t, immutable_tree_entry_t, &
+    use fortsched_immutable_store, only: immutable_store_t, immutable_tree_entry_t, &
         IMMUTABLE_OK, IMMUTABLE_MISSING, IMMUTABLE_CORRUPT, &
         IMMUTABLE_INVALID, IMMUTABLE_UNSUPPORTED, IMMUTABLE_BLOB, &
         IMMUTABLE_TREE, &
@@ -14,22 +14,22 @@ program test_immutable_store
         immutable_store_put_blob, immutable_store_verify_blob, &
         immutable_store_blob_path, immutable_store_tree_path, &
         immutable_store_materialize_blob, immutable_store_file_info
-    use fx_immutable_tree, only: immutable_store_put_tree, &
+    use fortsched_immutable_tree, only: immutable_store_put_tree, &
         immutable_store_verify_tree, immutable_store_materialize_tree
-    use fx_immutable_manifest, only: immutable_manifest_serialize, immutable_manifest_parse
-    use fx_proc, only: proc_pid, proc_exec_silent
+    use fortsched_immutable_manifest, only: immutable_manifest_serialize, immutable_manifest_parse
+    use fortsched_proc, only: proc_pid, proc_exec_silent
     use fortstd_program, only: event_t, queue_t, queue_close, queue_folder, queue_open, &
         queue_wait, EVENT_CHANGED, EVENT_NONE
     use fortstd_status, only: status_t
     use fortstd_string, only: string_list_t, starts_with
     use fortstd_system, only: file_info, file_info_t, folder_close, folder_exists, folder_list, &
         folder_open, folder_t
-    use fx_store_files, only: store_folder
-    use fx_test_process, only: test_process_spawn, test_process_wait_once, &
+    use fortsched_store_files, only: store_folder
+    use fortsched_test_process, only: test_process_spawn, test_process_wait_once, &
         test_process_signal, test_process_identity, test_process_clock_ms, &
         test_process_sleep_ms, test_hold_fsync, test_fsync_calls
-    use fx_test_fs, only: fx_test_temp_root, fx_test_remove_tree
-    use fx_path, only: path_basename, path_dirname
+    use fortsched_test_fs, only: fortsched_test_temp_root, fortsched_test_remove_tree
+    use fortsched_path, only: path_basename, path_dirname
     implicit none
 
     type(test_suite_t) :: suite
@@ -56,13 +56,13 @@ program test_immutable_store
         call run_worker_wait_release()
         stop 0
     end if
-    call test_suite_init(suite, 'fx_immutable_store')
+    call test_suite_init(suite, 'fortsched_immutable_store')
     scratch = c_null_char
-    ierr = fx_test_temp_root(scratch, 512)
+    ierr = fortsched_test_temp_root(scratch, 512)
     call test_assert_equal_int(suite, 0, ierr, 'system scratch resolves physically')
     end_path = index(scratch, c_null_char)
     if (end_path <= 1) stop 20
-    write(root, '(A,I0)') scratch(1:end_path - 1)//'/fx_store42_', proc_pid()
+    write(root, '(A,I0)') scratch(1:end_path - 1)//'/fortsched_store42_', proc_pid()
     call immutable_store_init(store, trim(root), ierr)
     call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, 'store initializes')
 
@@ -678,7 +678,7 @@ contains
         call immutable_store_verify_blob(cache, missing_id, local_err)
         call test_assert_equal_int(s, IMMUTABLE_MISSING, local_err, &
             'killed publication remains missing, never a partial result')
-        local_err = fx_test_remove_tree(stage_path)
+        local_err = fortsched_test_remove_tree(stage_path)
         call test_assert_equal_int(s, 0, local_err, &
             'crash fixture removes its private orphan after verification')
     end subroutine test_killed_partial_is_hidden

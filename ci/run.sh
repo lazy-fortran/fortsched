@@ -56,13 +56,13 @@ load_job_environment() {
 }
 case "$tier" in
   ci-build-test)
-    echo 'Build fx'
+    echo 'Build fortsched'
     (
 fpm build
 
     )
     load_job_environment
-    echo 'Test fx'
+    echo 'Test fortsched'
     (
 fpm test
 

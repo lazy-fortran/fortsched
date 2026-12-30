@@ -2,21 +2,21 @@ program test_immutable_publication_race
     use, intrinsic :: iso_c_binding, only: c_char, c_int, c_null_char
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_suite_summary, test_suite_exit
-    use fx_proc, only: proc_pid
-    use fx_path, only: path_dirname
+    use fortsched_proc, only: proc_pid
+    use fortsched_path, only: path_dirname
     use fortstd_hash, only: sha256_string
     use fortstd_status, only: status_t
     use fortstd_string, only: string_list_t, starts_with
     use fortstd_system, only: file_info_t, file_info, file_write_all, folder_list, link_create, &
         name_rename, KIND_FILE
-    use fx_immutable_store, only: immutable_store_t, immutable_tree_entry_t, &
+    use fortsched_immutable_store, only: immutable_store_t, immutable_tree_entry_t, &
         immutable_store_init, immutable_store_put_blob, immutable_store_verify_blob, &
         immutable_store_blob_path, immutable_store_tree_path, &
         IMMUTABLE_OK, IMMUTABLE_BLOB, IMMUTABLE_CORRUPT
-    use fx_immutable_tree, only: immutable_store_put_tree, immutable_store_verify_tree
-    use fx_immutable_manifest, only: immutable_manifest_serialize
-    use fx_test_fs, only: fx_test_temp_root, fx_test_mkdir_p, fx_test_chmod
-    use fx_test_process, only: test_process_spawn, test_process_wait_once, &
+    use fortsched_immutable_tree, only: immutable_store_put_tree, immutable_store_verify_tree
+    use fortsched_immutable_manifest, only: immutable_manifest_serialize
+    use fortsched_test_fs, only: fortsched_test_temp_root, fortsched_test_mkdir_p, fortsched_test_chmod
+    use fortsched_test_process, only: test_process_spawn, test_process_wait_once, &
         test_process_signal, test_process_sleep_ms, test_hold_fsync
     implicit none
     character(len=*), parameter :: PAYLOAD = 'captured publication payload'
@@ -33,7 +33,7 @@ program test_immutable_publication_race
     end if
     call test_suite_init(suite, 'immutable_publication')
     scratch = c_null_char
-    status = int(fx_test_temp_root(scratch, 512))
+    status = int(fortsched_test_temp_root(scratch, 512))
     call test_assert_equal_int(suite, 0, int(status), 'physical system scratch resolves')
     end_path = index(scratch, c_null_char)
     if (end_path <= 1) stop 20
@@ -67,7 +67,7 @@ contains
         write (unit, iostat=ios) text
         close (unit, iostat=closed)
         if (ios /= 0 .or. closed /= 0) stop 22
-        ios = fx_test_chmod(path, 420)
+        ios = fortsched_test_chmod(path, 420)
         if (ios /= 0) stop 33
     end subroutine write_text
 
@@ -176,7 +176,7 @@ contains
         call fixture(base, kind, store, id, expected)
         call write_text(base//'/sentinel', 'OUTSIDE SENTINEL')
         final = canonical(store, kind, id)
-        ierr = fx_test_mkdir_p(path_dirname(final))
+        ierr = fortsched_test_mkdir_p(path_dirname(final))
         if (attack == 1) then
             call link_create(base//'/sentinel', final, status)
         else

@@ -6,9 +6,9 @@ program test_store_leases
         folder_create, folder_create_temporary, folder_remove_tree
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert_equal_int, &
         test_assert_equal_str, test_suite_summary, test_suite_exit
-    use fx_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_IO_ERROR, IMMUTABLE_INVALID, &
+    use fortsched_immutable_constants, only: IMMUTABLE_OK, IMMUTABLE_IO_ERROR, IMMUTABLE_INVALID, &
         IMMUTABLE_MISSING
-    use fx_store_leases, only: lease_end, lease_roots, lease_roots_end, lease_take, &
+    use fortsched_store_leases, only: lease_end, lease_roots, lease_roots_end, lease_take, &
         lease_take_graph
     implicit none
     character(len=*), parameter :: NL = achar(10)

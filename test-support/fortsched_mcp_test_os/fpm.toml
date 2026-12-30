@@ -1,0 +1,10 @@
+name = "fortsched_mcp_test_os"
+version = "0.1.0"
+license = "MIT"
+description = "Test-only process, pipe, signal, and identity interfaces for fortsched tests"
+
+[library]
+type = "static"
+
+[install]
+library = false

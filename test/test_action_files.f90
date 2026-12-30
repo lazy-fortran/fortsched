@@ -9,8 +9,8 @@ program test_action_files
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_assert_equal_str, test_suite_summary, &
         test_suite_exit
-    use fx_action_files
-    use fx_store_files, only: store_folder
+    use fortsched_action_files
+    use fortsched_store_files, only: store_folder
     implicit none
 
     integer(int64), parameter :: SECOND = 1000000000_int64
@@ -20,7 +20,7 @@ program test_action_files
     character(len=:), allocatable :: root, text
     integer :: code
 
-    call test_suite_init(suite, 'fx_action_files')
+    call test_suite_init(suite, 'fortsched_action_files')
     call folder_create_temporary('fx-action-files', root, status)
     call check_records()
     call check_last_use()

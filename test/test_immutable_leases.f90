@@ -3,7 +3,7 @@ program test_immutable_leases
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_suite_summary, &
         test_suite_exit
-    use fx_immutable_store, only: immutable_store_t, immutable_lease_t, &
+    use fortsched_immutable_store, only: immutable_store_t, immutable_lease_t, &
         IMMUTABLE_OK, IMMUTABLE_INVALID, IMMUTABLE_IO_ERROR, &
         IMMUTABLE_MISSING, immutable_store_init, &
         immutable_store_put_blob, &
@@ -13,11 +13,11 @@ program test_immutable_leases
         immutable_store_publication_commit, immutable_store_read_lease_acquire, &
         immutable_store_lease_release, immutable_store_hash_file, &
         immutable_store_graph_read_lease_acquire
-    use fx_proc, only: proc_pid
-    use fx_test_process, only: test_process_spawn, test_process_wait_once, &
+    use fortsched_proc, only: proc_pid
+    use fortsched_test_process, only: test_process_spawn, test_process_wait_once, &
         test_process_signal, test_process_clock_ms, test_process_sleep_ms
-    use fx_test_fs, only: fx_test_rename, fx_test_remove_tree, fx_test_mkdir_p
-    use fx_store_evict, only: store_evict, evict_limits_t, evict_stats_t, EVICT_OK
+    use fortsched_test_fs, only: fortsched_test_rename, fortsched_test_remove_tree, fortsched_test_mkdir_p
+    use fortsched_store_evict, only: store_evict, evict_limits_t, evict_stats_t, EVICT_OK
     implicit none
 
     type(test_suite_t) :: suite
@@ -47,10 +47,10 @@ program test_immutable_leases
         call crash_worker()
         stop 0
     end if
-    call test_suite_init(suite, 'fx_immutable_leases')
+    call test_suite_init(suite, 'fortsched_immutable_leases')
     call get_environment_variable('TMPDIR', scratch_root, status=ierr)
     if (ierr /= 0 .or. len_trim(scratch_root) == 0) scratch_root = '/var/tmp'
-    write(root, '(A,A,I0)') trim(scratch_root), '/fx_leases_', proc_pid()
+    write(root, '(A,A,I0)') trim(scratch_root), '/fortsched_leases_', proc_pid()
     call immutable_store_init(store, trim(root), ierr)
     if (ierr /= IMMUTABLE_OK) write (*, '(A,I0,2A)') &
         'lease init error=', ierr, ' root=', trim(root)
@@ -67,7 +67,7 @@ program test_immutable_leases
     ids(1) = object_id
 
     do thread_id = 1, 8
-        write(cold_root, '(A,A,I0,A,I0)') trim(scratch_root), '/fx_leases_cold_', &
+        write(cold_root, '(A,A,I0,A,I0)') trim(scratch_root), '/fortsched_leases_cold_', &
             proc_pid(), '_', thread_id
         call immutable_store_init(cold_stores(thread_id), trim(cold_root), ierr)
         call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, &
@@ -215,11 +215,11 @@ program test_immutable_leases
     call test_assert(suite, exists, 'lease updates and releases delete no blob')
     ! Keep the stores as evidence when anything failed; remove them otherwise.
     if (suite%n_fail == 0) then
-        ierr = fx_test_remove_tree(trim(root))
+        ierr = fortsched_test_remove_tree(trim(root))
         do thread_id = 1, 8
             write(cold_root, '(A,A,I0,A,I0)') trim(scratch_root), &
-                '/fx_leases_cold_', proc_pid(), '_', thread_id
-            ierr = fx_test_remove_tree(trim(cold_root))
+                '/fortsched_leases_cold_', proc_pid(), '_', thread_id
+            ierr = fortsched_test_remove_tree(trim(cold_root))
         end do
     end if
     call test_suite_summary(suite)
@@ -236,7 +236,7 @@ contains
         logical :: metadata_exists
 
         project = trim(root)//'/ordinary-project'
-        rc = fx_test_mkdir_p(project)
+        rc = fortsched_test_mkdir_p(project)
         call test_assert_equal_int(suite, 0, rc, 'ordinary project fixture opens')
         ! A stale/misdirected handle must not authorize writes to another root.
         misplaced = store
@@ -254,7 +254,7 @@ contains
         inquire(file=project//'/.fx-metadata', exist=metadata_exists)
         call test_assert(suite, .not. metadata_exists, &
             'rejected collection writes no project metadata')
-        rc = fx_test_mkdir_p(project//'/blobs/sha256')
+        rc = fortsched_test_mkdir_p(project//'/blobs/sha256')
         call test_assert_equal_int(suite, 0, rc, 'partial store fixture opens')
         call immutable_store_root_set(misplaced, 'wrong_root', 'start', 'result', &
             kinds, empty_ids, rc)
@@ -287,7 +287,7 @@ contains
             'snapshot cache fixture warms a validated snapshot')
         if (local_err /= IMMUTABLE_OK) return
 
-        local_err = fx_test_rename(trim(metadata_path), trim(saved_path))
+        local_err = fortsched_test_rename(trim(metadata_path), trim(saved_path))
         call test_assert_equal_int(s, 0, local_err, &
             'snapshot collection removes the cached path')
         if (local_err /= 0) return
@@ -295,7 +295,7 @@ contains
             'cache_start', 'collected', graph_lease, local_err)
         call test_assert_equal_int(s, IMMUTABLE_MISSING, local_err, &
             'collection invalidates the process-local snapshot cache')
-        local_err = fx_test_rename(trim(saved_path), trim(metadata_path))
+        local_err = fortsched_test_rename(trim(saved_path), trim(metadata_path))
         call test_assert_equal_int(s, 0, local_err, &
             'collected snapshot is restored for replacement check')
         if (local_err /= 0) return
@@ -318,7 +318,7 @@ contains
         call test_assert_equal_int(s, 0, local_err, &
             'corrupt replacement fixture is written')
         if (local_err /= 0) return
-        local_err = fx_test_rename(trim(bad_path), trim(metadata_path))
+        local_err = fortsched_test_rename(trim(bad_path), trim(metadata_path))
         call test_assert_equal_int(s, 0, local_err, &
             'corrupt snapshot replaces the cached inode atomically')
         if (local_err /= 0) return

@@ -10,13 +10,13 @@ program test_action_result_evict
         test_assert_equal_int, test_suite_summary, test_suite_exit
     use fortstd_status, only: status_t
     use fortstd_system, only: file_remove
-    use fx_proc, only: proc_pid
-    use fx_test_time, only: set_mtime, unix_time
-    use fx_test_fs, only: fx_test_mkdir_p, fx_test_remove_tree, fx_test_temp_root
-    use fx_immutable_store, only: immutable_tree_entry_t, &
+    use fortsched_proc, only: proc_pid
+    use fortsched_test_time, only: set_mtime, unix_time
+    use fortsched_test_fs, only: fortsched_test_mkdir_p, fortsched_test_remove_tree, fortsched_test_temp_root
+    use fortsched_immutable_store, only: immutable_tree_entry_t, &
         immutable_store_blob_path, immutable_store_tree_path, IMMUTABLE_TREE
-    use fx_immutable_tree, only: immutable_store_put_tree
-    use fx_action_result_store, only: action_result_store_t, &
+    use fortsched_immutable_tree, only: immutable_store_put_tree
+    use fortsched_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_publish_files, &
         action_result_lookup, action_result_action_key, action_result_evict, &
         action_result_evict_stats_t, action_result_store_policy, &
@@ -36,13 +36,13 @@ program test_action_result_evict
     integer(c_long_long) :: now
     logical :: exists
 
-    call test_suite_init(suite, 'fx_action_result_evict')
+    call test_suite_init(suite, 'fortsched_action_result_evict')
     scratch = c_null_char
-    ierr = fx_test_temp_root(scratch, 512)
+    ierr = fortsched_test_temp_root(scratch, 512)
     end_path = index(scratch, c_null_char)
     if (end_path <= 1) stop 20
     write (root, '(a,i0)') scratch(1:end_path - 1)//'/fx-evict-', proc_pid()
-    ierr = fx_test_mkdir_p(trim(root))
+    ierr = fortsched_test_mkdir_p(trim(root))
     call test_assert_equal_int(suite, 0, ierr, 'test root is created')
     call action_result_store_init(store, trim(root)//'/store/v2', ierr)
     call test_assert_equal_int(suite, ACTION_RESULT_OK, ierr, 'store initializes')
@@ -97,7 +97,7 @@ program test_action_result_evict
     call test_non_durable()
     call test_deferred_maintenance()
 
-    ierr = fx_test_remove_tree(trim(root))
+    ierr = fortsched_test_remove_tree(trim(root))
     call test_assert_equal_int(suite, 0, ierr, 'test root is removed')
     call test_suite_summary(suite)
     call test_suite_exit(suite)
@@ -119,7 +119,7 @@ contains
         call publish(13, 'old', old_blob, old_tree)
         call age_action(12, now - 172800_c_long_long)
         call age_action(13, now - 172800_c_long_long)
-        local_err = fx_test_mkdir_p(trim(root)//'/grace/v2/.fx-metadata')
+        local_err = fortsched_test_mkdir_p(trim(root)//'/grace/v2/.fx-metadata')
         open (newunit=unit, file=trim(root)//'/grace/v2/.fx-metadata/leases', &
             status='replace', action='write')
         write (unit, '(a)') 'fxleases2|7'
@@ -254,9 +254,9 @@ contains
         local_err = set_mtime(immutable_store_tree_path(store%objects, outer), &
             now - 172800_c_long_long)
         do attempt = 1, 2
-            local_err = fx_test_remove_tree(trim(store%root_dir)//'/.fx-metadata/leases')
+            local_err = fortsched_test_remove_tree(trim(store%root_dir)//'/.fx-metadata/leases')
             if (attempt == 1) then
-                local_err = fx_test_mkdir_p(trim(store%root_dir)//'/.fx-metadata/leases')
+                local_err = fortsched_test_mkdir_p(trim(store%root_dir)//'/.fx-metadata/leases')
             else
                 open (newunit=unit, file=trim(store%root_dir)//'/.fx-metadata/leases', &
                     status='replace', action='write')
@@ -360,12 +360,12 @@ contains
         call publish(22, 'kept', b, t)
         ! Remove action 21's tree: its record now dangles.
         call publish(23, 'other', b, t)
-        local_err = fx_test_remove_tree(immutable_store_tree_path(store%objects, t))
+        local_err = fortsched_test_remove_tree(immutable_store_tree_path(store%objects, t))
         shard = trim(root)//'/stale/v2/blobs/sha256/'//b(1:2)
         old_temp = shard//'/.fx-owned-999999-1'
         young_temp = shard//'/.fx-owned-999999-2'
-        local_err = fx_test_mkdir_p(old_temp)
-        local_err = fx_test_mkdir_p(young_temp)
+        local_err = fortsched_test_mkdir_p(old_temp)
+        local_err = fortsched_test_mkdir_p(young_temp)
         local_err = set_mtime(old_temp, now - 172800_c_long_long)
         key = action_result_action_key(key_name(22))
         action_tmp = trim(root)//'/stale/v2/actions/sha256/'//key(1:2)// &

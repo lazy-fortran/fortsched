@@ -66,15 +66,15 @@ program test_immutable_batch
     use fortstd_system, only: system_can, CAN_SYNC_DISK
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_suite_summary, test_suite_exit
-    use fx_proc, only: proc_pid
+    use fortsched_proc, only: proc_pid
     use fortstd_hash, only: sha256_string
-    use fx_test_fs, only: fx_test_temp_root, fx_test_remove_tree
-    use fx_immutable_store, only: immutable_store_t, IMMUTABLE_OK, &
+    use fortsched_test_fs, only: fortsched_test_temp_root, fortsched_test_remove_tree
+    use fortsched_immutable_store, only: immutable_store_t, IMMUTABLE_OK, &
         IMMUTABLE_INVALID, IMMUTABLE_BLOB, immutable_tree_entry_t, &
         immutable_store_init, immutable_store_verify_blob
-    use fx_immutable_tree, only: immutable_store_put_tree, &
+    use fortsched_immutable_tree, only: immutable_store_put_tree, &
         immutable_store_verify_tree
-    use fx_immutable_batch, only: immutable_batch_t, immutable_batch_begin, &
+    use fortsched_immutable_batch, only: immutable_batch_t, immutable_batch_begin, &
         immutable_batch_put_file, immutable_batch_commit, immutable_batch_end, &
         immutable_batch_covers
     use sync_order, only: sync_order_start, disk_syncs, file_syncs, names_given, &
@@ -87,16 +87,16 @@ program test_immutable_batch
 
     call test_suite_init(suite, 'immutable_batch')
     scratch = c_null_char
-    ierr = fx_test_temp_root(scratch, len(scratch))
+    ierr = fortsched_test_temp_root(scratch, len(scratch))
     end_path = index(scratch, c_null_char)
     if (end_path <= 1) stop 20
     write (root, '(a,i0)') scratch(1:end_path - 1)//'/fx-batch-', proc_pid()
-    ierr = fx_test_remove_tree(trim(root))
+    ierr = fortsched_test_remove_tree(trim(root))
 
     call check_barrier_count()
     call check_failed_barrier()
     call check_public_batch()
-    ierr = fx_test_remove_tree(trim(root))
+    ierr = fortsched_test_remove_tree(trim(root))
     call test_suite_summary(suite)
     call test_suite_exit(suite)
 
