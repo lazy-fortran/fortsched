@@ -1,7 +1,7 @@
 program test_cache_key_concurrent
-    !! OpenMP stress regression test for lazy-fortran/fx #36.
+    !! OpenMP stress regression test for lazy-fortran/fortsched #36.
     !!
-    !! fo's link_binary calls fx_cache_key::cache_file_digest from inside an
+    !! fo's link_binary calls fortsched_cache_key::cache_file_digest from inside an
     !! OpenMP parallel region (compile_and_run_tests._omp_fn.0). digest_parts
     !! used to grow a message with `text = text // ...` (a reallocating
     !! allocatable) before hashing; under concurrent builds that realloc was
@@ -17,7 +17,7 @@ program test_cache_key_concurrent
     !! thread and the digest-correctness assertions still run.
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_str, test_suite_summary, test_suite_exit
-    use fx_cache_key, only: HASH_LEN, cache_digest, cache_file_digest
+    use fortsched_cache_key, only: HASH_LEN, cache_digest, cache_file_digest
     implicit none
 
     type(test_suite_t) :: suite
@@ -25,7 +25,7 @@ program test_cache_key_concurrent
     integer, parameter :: NITER = 200
     integer :: ierr
 
-    call test_suite_init(suite, 'fx_cache_key_concurrent')
+    call test_suite_init(suite, 'fortsched_cache_key_concurrent')
     call setup_files(ierr)
     call test_concurrent_digest_correctness(suite)
     call test_concurrent_file_digest_correctness(suite)
@@ -39,21 +39,21 @@ contains
         integer :: u, i
 
         ierr = 0
-        open (newunit=u, file='/tmp/fx_cache_key_concurrent_a.f90', &
+        open (newunit=u, file='/tmp/fortsched_cache_key_concurrent_a.f90', &
             status='replace', action='write', iostat=ierr)
         if (ierr /= 0) return
         write (u, '(A)') 'module alpha'
-        write (u, '(A)') '  include "fx_cache_key_concurrent_inc.inc"'
+        write (u, '(A)') '  include "fortsched_cache_key_concurrent_inc.inc"'
         write (u, '(A)') 'end module alpha'
         close (u)
 
-        open (newunit=u, file='/tmp/fx_cache_key_concurrent_inc.inc', &
+        open (newunit=u, file='/tmp/fortsched_cache_key_concurrent_inc.inc', &
             status='replace', action='write', iostat=ierr)
         if (ierr /= 0) return
         write (u, '(A)') 'integer, parameter :: V = 42'
         close (u)
 
-        open (newunit=u, file='/tmp/fx_cache_key_concurrent_b.o', &
+        open (newunit=u, file='/tmp/fortsched_cache_key_concurrent_b.o', &
             status='replace', access='stream', form='unformatted', &
             action='write', iostat=ierr)
         if (ierr /= 0) return
@@ -96,14 +96,14 @@ contains
         character(len=HASH_LEN) :: ref, got
         integer :: t, it
 
-        call cache_file_digest('/tmp/fx_cache_key_concurrent_b.o', ref)
+        call cache_file_digest('/tmp/fortsched_cache_key_concurrent_b.o', ref)
         call test_assert(suite, len_trim(ref) == HASH_LEN, &
             'reference file digest is full length')
 
         !$omp parallel num_threads(NTHREADS) private(t, it, got)
         do t = 1, NTHREADS
             do it = 1, NITER
-                call cache_file_digest('/tmp/fx_cache_key_concurrent_b.o', got)
+                call cache_file_digest('/tmp/fortsched_cache_key_concurrent_b.o', got)
                 !$omp critical
                 call test_assert_equal_str(suite, trim(ref), trim(got), &
                     'concurrent file digest matches reference')

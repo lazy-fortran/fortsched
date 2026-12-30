@@ -1,7 +1,7 @@
 program test_proc
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert_equal_int, &
         test_assert_equal_str, test_assert, test_suite_summary, test_suite_exit
-    use fx_proc, only: proc_exec, proc_exec_silent, proc_result_t, proc_tmpfile, &
+    use fortsched_proc, only: proc_exec, proc_exec_silent, proc_result_t, proc_tmpfile, &
         proc_file_read, proc_file_write
     implicit none
     type(test_suite_t) :: suite
@@ -9,7 +9,7 @@ program test_proc
     character(len=:), allocatable :: path, text
     integer :: code, n, ierr
 
-    call test_suite_init(suite, 'fx_proc')
+    call test_suite_init(suite, 'fortsched_proc')
     call proc_exec([character(len=60) :: 'sh', '-c', 'printf "$1"; printf err >&2; exit 3', 'sh', 'a  b'], &
         5, result)
     call test_assert_equal_int(suite, 3, result%exit_code, 'exit code')

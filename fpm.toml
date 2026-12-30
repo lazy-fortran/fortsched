@@ -1,4 +1,4 @@
-name = "fx"
+name = "fortsched"
 version = "0.1.0"
 license = "MIT"
 author = "Christopher Albert"
@@ -17,22 +17,22 @@ fortmcp = { git = "https://github.com/lazy-fortran/fortmcp.git", rev = "0c1a132e
 fortweb = { git = "https://github.com/lazy-fortran/fortweb.git", rev = "d9f3d2d5fdd4c3a39fdb1c5f9aa692be1016a12d" }
 
 [dev-dependencies]
-fx_mcp_test_os = { path = "test-support/fx_mcp_test_os" }
-fx_test_fs = { path = "test-support/fx_test_fs" }
+fortsched_mcp_test_os = { path = "test-support/fortsched_mcp_test_os" }
+fortsched_test_fs = { path = "test-support/fortsched_test_fs" }
 
 [[executable]]
-name = "fx-mcp-server"
+name = "fortsched-mcp-server"
 source-dir = "app"
-main = "fx_mcp_server.f90"
+main = "fortsched_mcp_server.f90"
 
 [[executable]]
-name = "fx-worker"
+name = "fortsched-worker"
 source-dir = "app"
-main = "fx_worker_main.f90"
+main = "fortsched_worker_main.f90"
 
 [[test]]
-name = "test_fx_test"
-main = "test_fx_test.f90"
+name = "test_fortsched_test"
+main = "test_fortsched_test.f90"
 
 [[test]]
 name = "test_cache"

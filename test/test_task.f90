@@ -8,7 +8,7 @@ program test_task
     use fortstd_system, only: file_read_all
     use fortstd_test, only: test_suite_t, test_suite_init, test_suite_summary, test_suite_exit, &
         test_assert, test_assert_equal_str
-    use fx_task
+    use fortsched_task
     implicit none
 
     character(len=*), parameter :: LF = achar(10)
@@ -21,7 +21,7 @@ program test_task
     do i = 1, 32
         secret(i:i) = achar(i - 1)
     end do
-    call test_suite_init(suite, 'fx_task')
+    call test_suite_init(suite, 'fortsched_task')
     call example_task()
     call example_result()
     call example_messages()

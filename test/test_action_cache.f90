@@ -1,21 +1,21 @@
 program test_action_cache
-    use fx_action_cache, only: cache_t, HASH_LEN, action_cache_root, &
+    use fortsched_action_cache, only: cache_t, HASH_LEN, action_cache_root, &
         cache_store_action, cache_restore_action, cache_lookup, &
         cache_action_mod_key, cache_store_binary, cache_binary_matches, &
         cache_restore_binary, &
         cache_source_tree_hash, cache_set_file_hash_hook, &
         cache_clear_file_hash_hook
-    use fx_cache, only: cache_init
-    use fx_cache_key, only: cache_file_content_key, cache_key_for
-    use fx_proc, only: proc_exec, proc_result_t
-    use fx_action_result_store, only: action_result_store_t, &
+    use fortsched_cache, only: cache_init
+    use fortsched_cache_key, only: cache_file_content_key, cache_key_for
+    use fortsched_proc, only: proc_exec, proc_result_t
+    use fortsched_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_preview, action_result_file_mode, &
         action_result_manifest_preview, ACTION_RESULT_OK, ACTION_RESULT_CORRUPT
-    use fx_immutable_manifest, only: immutable_tree_entry_t
-    use fx_tiered_store, only: tiered_read_store, tiered_key, tiered_flush
-    use fx_immutable_store, only: immutable_store_blob_path
-    use fx_test_fs, only: fx_test_mkdir_p, fx_test_remove_tree, fx_test_chmod, &
-        fx_test_set_variable
+    use fortsched_immutable_manifest, only: immutable_tree_entry_t
+    use fortsched_tiered_store, only: tiered_read_store, tiered_key, tiered_flush
+    use fortsched_immutable_store, only: immutable_store_blob_path
+    use fortsched_test_fs, only: fortsched_test_mkdir_p, fortsched_test_remove_tree, fortsched_test_chmod, &
+        fortsched_test_set_variable
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_assert_equal_str, test_suite_summary, &
         test_suite_exit
@@ -24,7 +24,7 @@ program test_action_cache
     type(test_suite_t) :: suite
     integer :: hook_calls = 0
 
-    call test_suite_init(suite, 'fx_action_cache')
+    call test_suite_init(suite, 'fortsched_action_cache')
     ! Tiering stays on, but in a private RAM tier: these cases corrupt
     ! payloads, which must never touch the user's shared tier.
     call private_ram_tier(temp_root('ram-tier'))
@@ -51,7 +51,7 @@ contains
 
     subroutine private_ram_tier(dir)
         character(len=*), intent(in) :: dir
-        if (fx_test_set_variable('FX_CACHE_RAM_DIR', dir) /= 0) stop 2
+        if (fortsched_test_set_variable('FX_CACHE_RAM_DIR', dir) /= 0) stop 2
     end subroutine private_ram_tier
 
     subroutine test_concurrent_round_trip(suite)
@@ -395,9 +395,9 @@ contains
             'rejected corrupt graph preserves the mismatching local output')
         call write_file(object_file, 'WARM OBJECT BYTES')
 
-        cleanup = fx_test_remove_tree(blob_path)
+        cleanup = fortsched_test_remove_tree(blob_path)
         call test_assert(suite, cleanup == 0, 'test removes the immutable object')
-        if (disk_blob /= blob_path) cleanup = fx_test_remove_tree(disk_blob)
+        if (disk_blob /= blob_path) cleanup = fortsched_test_remove_tree(disk_blob)
         call cache_restore_action(c, 'warm-result', object_file, root, restored)
         call test_assert(suite, .not. restored, &
             'missing immutable object falls through without a warm hit')
@@ -411,11 +411,11 @@ contains
         character(len=*), intent(in) :: path
         integer :: status
 
-        status = fx_test_chmod(path, 420)
+        status = fortsched_test_chmod(path, 420)
         call test_assert_equal_int(suite, 0, status, &
             'test makes the immutable payload writable for corruption')
         call write_file(path, 'CORRUPTED RESULT OBJECT')
-        status = fx_test_chmod(path, 292)
+        status = fortsched_test_chmod(path, 292)
         call test_assert_equal_int(suite, 0, status, &
             'test restores immutable payload permissions')
     end subroutine corrupt
@@ -529,9 +529,9 @@ contains
         prefix_path = bin_path(:512)
         call write_file(prefix_path, 'WRONG TRUNCATED PREFIX')
         call write_file(bin_path, 'COMPLETE LONG-PATH PRODUCER')
-        ierr = fx_test_chmod(prefix_path, 292)
+        ierr = fortsched_test_chmod(prefix_path, 292)
         call test_assert(suite, ierr == 0, 'set truncated-prefix file read-only')
-        ierr = fx_test_chmod(bin_path, 292)
+        ierr = fortsched_test_chmod(bin_path, 292)
         call test_assert(suite, ierr == 0, 'set long-path producer read-only')
 
         call cache_store_binary(c, 'link-long-path', bin_path, ierr)
@@ -638,7 +638,7 @@ contains
         write (counter_text, '(I0)') counter
         call get_environment_variable('TMPDIR', tmpdir, status=status)
         if (status /= 0 .or. len_trim(tmpdir) == 0) tmpdir = '/var/tmp'
-        path = trim(tmpdir)//'/fx action;$(fixture)-'//trim(tag)//'-'// &
+        path = trim(tmpdir)//'/fortsched action;$(fixture)-'//trim(tag)//'-'// &
             trim(counter_text)
     end function temp_root
 
@@ -646,7 +646,7 @@ contains
         character(len=*), intent(in) :: path
         integer :: ierr
 
-        ierr = fx_test_mkdir_p(path)
+        ierr = fortsched_test_mkdir_p(path)
         if (ierr /= 0) error stop 'fixture directory creation failed'
     end subroutine make_dir
 
@@ -660,7 +660,7 @@ contains
         character(len=*), intent(in) :: path
         integer :: ierr
 
-        ierr = fx_test_remove_tree(path)
+        ierr = fortsched_test_remove_tree(path)
         if (ierr /= 0) error stop 'fixture tree removal failed'
     end subroutine remove_tree
 

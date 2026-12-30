@@ -3,16 +3,16 @@ program test_immutable_publication
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_assert_equal_str, test_suite_summary, &
         test_suite_exit
-    use fx_proc, only: proc_pid
+    use fortsched_proc, only: proc_pid
     use fortstd_hash, only: sha256_string
-    use fx_test_fs, only: fx_test_temp_root
-    use fx_immutable_store, only: immutable_store_t, immutable_tree_entry_t, &
+    use fortsched_test_fs, only: fortsched_test_temp_root
+    use fortsched_immutable_store, only: immutable_store_t, immutable_tree_entry_t, &
         IMMUTABLE_OK, IMMUTABLE_BLOB, immutable_store_init, &
         immutable_store_put_blob, immutable_store_verify_blob, &
         immutable_store_file_info
-    use fx_immutable_tree, only: immutable_store_put_tree, &
+    use fortsched_immutable_tree, only: immutable_store_put_tree, &
         immutable_store_verify_tree
-    use fx_immutable_manifest, only: immutable_manifest_serialize
+    use fortsched_immutable_manifest, only: immutable_manifest_serialize
     implicit none
 
     character(len=*), parameter :: PAYLOAD = 'captured publication payload'
@@ -29,7 +29,7 @@ program test_immutable_publication
 
     call test_suite_init(suite, 'immutable_publication')
     scratch = c_null_char
-    ierr = fx_test_temp_root(scratch, len(scratch))
+    ierr = fortsched_test_temp_root(scratch, len(scratch))
     call test_assert_equal_int(suite, 0, ierr, &
         'physical system scratch resolves')
     end_path = index(scratch, c_null_char)

@@ -1,6 +1,6 @@
 program test_lsp
-    use fx_diag, only: diag_t, DIAG_ERROR, DIAG_WARNING, DIAG_HINT
-    use fx_lsp, only: lsp_make_diagnostic, lsp_make_initialize_response, &
+    use fortsched_diag, only: diag_t, DIAG_ERROR, DIAG_WARNING, DIAG_HINT
+    use fortsched_lsp, only: lsp_make_diagnostic, lsp_make_initialize_response, &
         lsp_make_parse_error_response, lsp_make_shutdown_response, &
         lsp_parse_did_open, lsp_parse_did_save, lsp_path_to_uri, &
         lsp_uri_to_path

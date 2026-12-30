@@ -3,19 +3,19 @@ program test_immutable_reuse
     use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_suite_summary, test_suite_exit
-    use fx_proc, only: proc_pid
-    use fx_test_fs, only: fx_test_temp_root, fx_test_remove_tree
-    use fx_immutable_store, only: immutable_store_t, immutable_lease_t, &
+    use fortsched_proc, only: proc_pid
+    use fortsched_test_fs, only: fortsched_test_temp_root, fortsched_test_remove_tree
+    use fortsched_immutable_store, only: immutable_store_t, immutable_lease_t, &
         IMMUTABLE_OK, IMMUTABLE_CORRUPT, immutable_store_init, &
         immutable_store_put_blob, immutable_store_blob_path, &
         immutable_store_file_info, immutable_store_publication_lease_acquire, &
         immutable_store_lease_release, immutable_store_verify_blob
-    use fx_immutable_batch, only: immutable_batch_t, immutable_batch_begin, &
+    use fortsched_immutable_batch, only: immutable_batch_t, immutable_batch_begin, &
         immutable_batch_put_file, immutable_batch_commit, immutable_batch_end
     use fortstd_status, only: status_t
     use fortstd_system, only: file_t, file_info_t, file_close, file_info, file_open, &
         file_set_modified, file_set_permissions, file_write_at, OPEN_READ, OPEN_WRITE
-    use fx_store_objects, only: file_hash
+    use fortsched_store_objects, only: file_hash
     implicit none
     type(test_suite_t) :: suite
     type(immutable_store_t) :: store
@@ -33,7 +33,7 @@ program test_immutable_reuse
     logical :: hit
 
     call test_suite_init(suite, 'immutable_reuse')
-    ierr = fx_test_temp_root(scratch, len(scratch))
+    ierr = fortsched_test_temp_root(scratch, len(scratch))
     write (root, '(a,i0)') scratch(:index(scratch, c_null_char) - 1)//'/reuse-', proc_pid()
     call immutable_store_init(store, trim(root), ierr)
     source = trim(root)//'/source'
@@ -77,7 +77,7 @@ program test_immutable_reuse
         'ctime change invalidates a previously verified blob')
     call immutable_store_lease_release(store, lease, ierr)
     call test_assert(suite, ierr == IMMUTABLE_OK, 'publication lease released')
-    ierr = fx_test_remove_tree(trim(root))
+    ierr = fortsched_test_remove_tree(trim(root))
     call test_suite_summary(suite)
     call test_suite_exit(suite)
 end program test_immutable_reuse

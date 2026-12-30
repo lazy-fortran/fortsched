@@ -4,24 +4,24 @@ program test_immutable_materialization
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_assert_equal_str, test_suite_summary, test_suite_exit
     use fortstd_hash, only: sha256_string, sha256_file
-    use fx_proc, only: proc_pid
-    use fx_test_fs, only: fx_test_temp_root, fx_test_mkdir_p, fx_test_remove_tree
-    use fx_test_process, only: test_process_spawn, test_process_wait_once, &
+    use fortsched_proc, only: proc_pid
+    use fortsched_test_fs, only: fortsched_test_temp_root, fortsched_test_mkdir_p, fortsched_test_remove_tree
+    use fortsched_test_process, only: test_process_spawn, test_process_wait_once, &
         test_process_signal, test_process_sleep_ms
-    use fx_immutable_store, only: immutable_store_t, immutable_tree_entry_t, &
+    use fortsched_immutable_store, only: immutable_store_t, immutable_tree_entry_t, &
         immutable_store_init, immutable_store_put_blob, immutable_store_blob_path, &
         immutable_store_materialize_blob, &
         immutable_store_materialize_blob_ephemeral, &
         IMMUTABLE_OK, IMMUTABLE_INVALID, IMMUTABLE_BLOB, &
         IMMUTABLE_MISSING, IMMUTABLE_CORRUPT, &
         IMMUTABLE_MATERIALIZE_COPY, IMMUTABLE_MATERIALIZE_CLONE
-    use fx_immutable_tree, only: immutable_store_put_tree, &
+    use fortsched_immutable_tree, only: immutable_store_put_tree, &
         immutable_store_materialize_tree, immutable_store_verify_tree
     use fortstd_status, only: status_t, STD_ERR_EXISTS
     use fortstd_string, only: string_list_t, starts_with
     use fortstd_system, only: file_t, file_close, file_open, file_remove, file_write_all, &
         folder_list, MUST_CREATE, OPEN_WRITE
-    use fx_immutable_manifest, only: immutable_entries_canonical, immutable_manifest_serialize
+    use fortsched_immutable_manifest, only: immutable_entries_canonical, immutable_manifest_serialize
     implicit none
     interface
         integer(c_int) function c_access(path, mode) bind(C, name='access')
@@ -29,11 +29,11 @@ program test_immutable_materialization
             character(kind=c_char), intent(in) :: path(*)
             integer(c_int), value :: mode
         end function c_access
-        integer(c_int) function is_apfs(path) bind(C, name='fx_test_fs_is_apfs')
+        integer(c_int) function is_apfs(path) bind(C, name='fortsched_test_fs_is_apfs')
             import :: c_int, c_char
             character(kind=c_char), intent(in) :: path(*)
         end function is_apfs
-        integer(c_int) function clone_id(path, id) bind(C, name='fx_test_fs_clone_id')
+        integer(c_int) function clone_id(path, id) bind(C, name='fortsched_test_fs_clone_id')
             import :: c_int, c_char, c_long_long
             character(kind=c_char), intent(in) :: path(*)
             integer(c_long_long), intent(out) :: id
@@ -58,7 +58,7 @@ program test_immutable_materialization
     end if
     call test_suite_init(suite, 'immutable_materialization')
     scratch = c_null_char
-    status = int(fx_test_temp_root(scratch, 512))
+    status = int(fortsched_test_temp_root(scratch, 512))
     call test_assert_equal_int(suite, 0, int(status), 'system scratch resolves physically')
     end_path = index(scratch, c_null_char)
     if (end_path <= 1) stop 20
@@ -128,7 +128,7 @@ contains
         integer :: pair, result
         integer(c_int) :: alias, mkdir_status
         input = [entry(1), entry(1)]
-        mkdir_status = int(fx_test_mkdir_p(trim(root)//'/alias-probe'))
+        mkdir_status = int(fortsched_test_mkdir_p(trim(root)//'/alias-probe'))
         call test_assert_equal_int(suite, 0, int(mkdir_status), 'alias oracle directory')
         do pair = 1, 2
             if (pair == 1) then
@@ -222,7 +222,7 @@ contains
         logical :: cloned
         integer :: result, ios, local_err
 
-        local_err = fx_test_mkdir_p(trim(root)//'/materialization-outside')
+        local_err = fortsched_test_mkdir_p(trim(root)//'/materialization-outside')
         call test_assert_equal_int(suite, 0, local_err, &
             'outside materialization sentinel directory is created')
         outside = trim(root)//'/materialization-outside/sentinel'
@@ -273,7 +273,7 @@ contains
         integer :: result, ios, local_err
 
         destination = trim(root)//'/materialization-failure/destination'
-        local_err = fx_test_mkdir_p(trim(root)//'/materialization-failure')
+        local_err = fortsched_test_mkdir_p(trim(root)//'/materialization-failure')
         call test_assert_equal_int(suite, 0, local_err, &
             'failed-materialization parent is created')
         call write_text(trim(destination), 'existing destination sentinel')
@@ -294,7 +294,7 @@ contains
             observed == 'existing destination sentinel', &
             'corrupt input leaves the prior destination unchanged')
 
-        local_err = fx_test_remove_tree(stored)
+        local_err = fortsched_test_remove_tree(stored)
         call test_assert_equal_int(suite, 0, local_err, &
             'test removes the blob before materialization opens it')
         call immutable_store_materialize_blob(store, blob, trim(destination), &
@@ -342,11 +342,11 @@ contains
             'large materialization tree publishes')
 
         parent_dir = trim(root)//'/materialization-crash-parent'
-        ierr = fx_test_mkdir_p(parent_dir)
+        ierr = fortsched_test_mkdir_p(parent_dir)
         call test_assert_equal_int(suite, 0, ierr, &
             'crash destination parent is created')
         outside = trim(root)//'/materialization-crash-outside'
-        ierr = fx_test_mkdir_p(trim(outside))
+        ierr = fortsched_test_mkdir_p(trim(outside))
         call test_assert_equal_int(suite, 0, ierr, &
             'crash outside directory is created')
         call write_text(trim(outside)//'/sentinel', 'CRASH OUTSIDE SENTINEL')
@@ -443,7 +443,7 @@ contains
             'interrupted materialization leaves outside data unchanged')
         call find_stage(trim(parent_dir), top_stage)
         if (len(top_stage) > 0) then
-            ierr = fx_test_remove_tree(trim(top_stage))
+            ierr = fortsched_test_remove_tree(trim(top_stage))
             call test_assert_equal_int(suite, 0, ierr, &
                 'interrupted private materialization staging is removable')
         end if

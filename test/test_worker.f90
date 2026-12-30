@@ -9,10 +9,10 @@ program test_worker
     use fortstd_system
     use fortstd_test, only: test_suite_t, test_suite_init, test_suite_summary, test_suite_exit, &
         test_assert, test_assert_equal_str
-    use fx_immutable_store, only: immutable_store_init, immutable_store_put_blob, immutable_store_t
-    use fx_task
-    use fx_task_server
-    use fx_worker, only: worker_options_t, worker_run
+    use fortsched_immutable_store, only: immutable_store_init, immutable_store_put_blob, immutable_store_t
+    use fortsched_task
+    use fortsched_task_server
+    use fortsched_worker, only: worker_options_t, worker_run
     implicit none
 
     integer(int64), parameter :: SECOND = 1000000000_int64, MIB = 1048576_int64
@@ -33,7 +33,7 @@ program test_worker
         call act(arguments%items(1)%s)
         stop
     end if
-    call test_suite_init(suite, 'fx_worker')
+    call test_suite_init(suite, 'fortsched_worker')
     if (.not. system_can(CAN_CONFINE)) then
         print '(a)', 'This system gives no program a root of its own.'
         call refusal()
@@ -233,7 +233,7 @@ contains
     end function task_of
 
     subroutine own_systems(systems)
-        use fx_worker, only: worker_systems
+        use fortsched_worker, only: worker_systems
         type(string_list_t), intent(out) :: systems
         call worker_systems(systems)
     end subroutine own_systems
@@ -254,7 +254,7 @@ contains
 
     subroutine open_all()
         integer :: code, i
-        call folder_create_temporary('fx-worker', base, status)
+        call folder_create_temporary('fortsched-worker', base, status)
         if (.not. status%ok()) error stop 'no temporary folder'
         call immutable_store_init(store, base//'/store', code)
         if (code /= 0) error stop 'no store'

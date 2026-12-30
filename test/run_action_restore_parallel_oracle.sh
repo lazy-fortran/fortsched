@@ -3,9 +3,9 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 fpm test --target test_action_cache --profile debug
-mapfile -t libraries < <(find build -path '*/fx/libfx.a' -type f -print)
+mapfile -t libraries < <(find build -path '*/fortsched/libfx.a' -type f -print)
 if [[ ${#libraries[@]} -ne 1 ]]; then
-    printf 'expected one fpm FX archive, found %s\n' "${#libraries[@]}" >&2
+    printf 'expected one fpm fortsched archive, found %s\n' "${#libraries[@]}" >&2
     exit 1
 fi
 archive=${libraries[0]}

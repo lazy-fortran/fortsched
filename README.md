@@ -1,11 +1,11 @@
-# fx
+# fortsched
 
 Build infrastructure for the lazy-fortran toolchain. It builds on
 [fortstd](https://github.com/lazy-fortran/fortstd) (strings, JSON, command
 lines, hashing, tests) and [fortmcp](https://github.com/lazy-fortran/fortmcp)
-(MCP servers), which hold the general modules fx once had.
+(MCP servers), which hold the general modules fortsched once had.
 
-`fo`, the build driver, uses `fx` as its shared infrastructure library.
+`fo`, the build driver, uses `fortsched` as its shared infrastructure library.
 [dat](https://github.com/lazy-fortran/dat), which stores and records runs, uses the
 same store. Its [vision](https://github.com/lazy-fortran/dat/blob/main/VISION.md) describes
 the common design.
@@ -14,17 +14,17 @@ the common design.
 
 | Module | Purpose |
 |---|---|
-| `fx_path` | Path normalization and manipulation |
-| `fx_cache`, `fx_cache_fs`, `fx_cache_key` | Content-addressed artifact store |
-| `fx_action_cache` | Action-level caching keyed by inputs and tool identity |
-| `fx_action_result_record`, `fx_action_result_store` | Action result records and storage |
-| `fx_immutable_*`, `fx_store_*` | Immutable artifact storage, manifests, leases, and eviction by size |
-| `fx_dag` | Directed acyclic graph with topological sort and reverse-dependency closure |
-| `fx_task`, `fx_scheduler`, `fx_task_server` | [Tasks for workers](doc/TASKS.md): messages, rules and server |
-| `fx_lsp` | Language Server Protocol framing and message handling |
-| `fx_proc` | Process execution |
-| `fx_diag` | Diagnostic records |
-| `fx_log` | Logging |
+| `fortsched_path` | Path normalization and manipulation |
+| `fortsched_cache`, `fortsched_cache_fs`, `fortsched_cache_key` | Content-addressed artifact store |
+| `fortsched_action_cache` | Action-level caching keyed by inputs and tool identity |
+| `fortsched_action_result_record`, `fortsched_action_result_store` | Action result records and storage |
+| `fortsched_immutable_*`, `fortsched_store_*` | Immutable artifact storage, manifests, leases, and eviction by size |
+| `fortsched_dag` | Directed acyclic graph with topological sort and reverse-dependency closure |
+| `fortsched_task`, `fortsched_scheduler`, `fortsched_task_server` | [Tasks for workers](doc/TASKS.md): messages, rules and server |
+| `fortsched_lsp` | Language Server Protocol framing and message handling |
+| `fortsched_proc` | Process execution |
+| `fortsched_diag` | Diagnostic records |
+| `fortsched_log` | Logging |
 
 ## Build
 
@@ -34,19 +34,19 @@ fo test
 ```
 
 `fo` is the build driver for this ecosystem. `fpm build` and `fpm test` work
-too and are what CI uses, since bootstrapping `fo` inside `fx`'s own CI would be
+too and are what CI uses, since bootstrapping `fo` inside `fortsched`'s own CI would be
 circular.
 
-To use fx from another fpm project:
+To use fortsched from another fpm project:
 
 ```toml
 [dependencies]
-fx = { git = "https://github.com/lazy-fortran/fx.git" }
+fortsched = { git = "https://github.com/lazy-fortran/fortsched.git" }
 ```
 
 ## Executables
 
-`fx-mcp-server` exposes fx functionality over JSON-RPC on stdio.
+`fortsched-mcp-server` exposes fortsched functionality over JSON-RPC on stdio.
 
 ## Size limit of the store
 

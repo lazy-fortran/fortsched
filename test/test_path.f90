@@ -2,14 +2,14 @@ program test_path
     use fortstd_test, only: test_suite_t, test_suite_init, &
         test_suite_summary, test_suite_exit, &
         test_assert, test_assert_equal_str
-    use fx_path, only: path_join, path_dirname, path_basename, &
+    use fortsched_path, only: path_join, path_dirname, path_basename, &
         path_extension, path_stem, path_strip_prefix, &
         path_normalize, path_is_absolute, path_relative
     implicit none
 
     type(test_suite_t) :: suite
 
-    call test_suite_init(suite, 'fx_path')
+    call test_suite_init(suite, 'fortsched_path')
     call test_path_join(suite)
     call test_path_dirname_basename(suite)
     call test_path_extension_stem(suite)

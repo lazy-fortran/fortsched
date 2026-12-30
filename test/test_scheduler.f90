@@ -10,10 +10,10 @@ program test_scheduler
     use fortstd_test, only: test_suite_t, test_suite_init, test_suite_summary, test_suite_exit, &
         test_assert, test_assert_equal_str
     use fortweb_message, only: http_message_t
-    use fx_immutable_store, only: immutable_store_init, immutable_store_t
-    use fx_scheduler
-    use fx_task
-    use fx_task_server
+    use fortsched_immutable_store, only: immutable_store_init, immutable_store_t
+    use fortsched_scheduler
+    use fortsched_task
+    use fortsched_task_server
     implicit none
 
     integer(int64), parameter :: SECOND = 1000000000_int64
@@ -25,8 +25,8 @@ program test_scheduler
     character(len=:), allocatable :: root
     integer :: code
 
-    call test_suite_init(suite, 'fx_scheduler')
-    call folder_create_temporary('fx-scheduler', root, status)
+    call test_suite_init(suite, 'fortsched_scheduler')
+    call folder_create_temporary('fortsched-scheduler', root, status)
     if (.not. status%ok()) error stop 'no temporary folder'
     call immutable_store_init(store, root, code)
     if (code /= 0) error stop 'no store'
@@ -83,7 +83,7 @@ contains
         request%method = action(:index(action, ' ') - 1)
         request%target = action(index(action, ' ') + 1:)
         request%body = body
-        call request%names%push('fx-worker')
+        call request%names%push('fortsched-worker')
         if (present(worker)) then
             call request%values%push(worker)
         else
@@ -372,7 +372,7 @@ contains
         call scheduler_answer(s, request, 0_int64, answer)
         call check(answer%status == 200, 'a right one')
         call test_assert_equal_str(suite, reply_check(key, check_word, 200, answer%body), &
-            answer%header('Fx-Check'), 'the answer has one too')
+            answer%header('Fortsched-Check'), 'the answer has one too')
         call scheduler_answer(s, request, 0_int64, answer)
         call check(answer%status == 401, 'the same request again')
         call signed('w1', '6', request_check(key, 'POST /claim', 'w1', 6_int64, WISH), request)
@@ -390,7 +390,7 @@ contains
         request%method = 'PUT'
         request%target = '/value/'//sha256_string(WISH)
         call scheduler_answer(s, request, 0_int64, answer)
-        call test_assert_equal_str(suite, reply_check(key, check_word, 200, ''), answer%header('Fx-Check'), &
+        call test_assert_equal_str(suite, reply_check(key, check_word, 200, ''), answer%header('Fortsched-Check'), &
             'a value that arrives is acknowledged with a check')
     end subroutine checks
 
@@ -400,11 +400,11 @@ contains
         request%method = 'POST'
         request%target = '/claim'
         request%body = WISH
-        call request%names%push('fx-worker')
+        call request%names%push('fortsched-worker')
         call request%values%push(worker)
-        call request%names%push('fx-number')
+        call request%names%push('fortsched-number')
         call request%values%push(number)
-        call request%names%push('fx-check')
+        call request%names%push('fortsched-check')
         call request%values%push(check_word)
     end subroutine signed
 

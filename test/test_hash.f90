@@ -14,17 +14,17 @@ program test_hash
         hash_to_hex, hash_combine, &
         hash_state_init, hash_state_update, hash_state_final, &
         hash_state_t
-    use fx_immutable_store, only: immutable_store_hash_file, &
+    use fortsched_immutable_store, only: immutable_store_hash_file, &
         IMMUTABLE_OK, IMMUTABLE_IO_ERROR
-    use fx_proc, only: proc_file_write, proc_pid
-    use fx_test_fs, only: fx_test_temp_root, fx_test_mkdir_p, fx_test_remove_tree
+    use fortsched_proc, only: proc_file_write, proc_pid
+    use fortsched_test_fs, only: fortsched_test_temp_root, fortsched_test_mkdir_p, fortsched_test_remove_tree
     implicit none
 
     type(test_suite_t) :: suite
     character(:), allocatable :: root
     integer :: cleanup_status
 
-    call test_suite_init(suite, 'fx_hash')
+    call test_suite_init(suite, 'fortsched_hash')
     call setup_fixture()
     call test_parallel_store_hash(suite)
     call test_fnv1a_known_values(suite)
@@ -37,7 +37,7 @@ program test_hash
     call test_hash_to_hex(suite)
     call test_incremental_hash(suite)
     call test_sha256_stream(suite)
-    cleanup_status = fx_test_remove_tree(root)
+    cleanup_status = fortsched_test_remove_tree(root)
     call test_assert_equal_int(suite, 0, cleanup_status, 'remove owned hash fixture')
     call test_suite_summary(suite)
     call test_suite_exit(suite)
@@ -52,7 +52,7 @@ contains
 
         call get_environment_variable('TMPDIR', temporary, status=ierr)
         if (ierr /= 0 .or. len_trim(temporary) == 0) then
-            ierr = fx_test_temp_root(native_temporary, size(native_temporary))
+            ierr = fortsched_test_temp_root(native_temporary, size(native_temporary))
             call test_assert_equal_int(suite, 0, ierr, 'resolve native temporary root')
             if (ierr /= 0) call test_suite_exit(suite)
             temporary = ''
@@ -63,7 +63,7 @@ contains
         end if
         write (pid, '(i0)') proc_pid()
         root = trim(temporary)//'/fx-hash-'//trim(pid)
-        ierr = fx_test_mkdir_p(root)
+        ierr = fortsched_test_mkdir_p(root)
         call test_assert_equal_int(suite, 0, ierr, 'create owned hash fixture')
         if (ierr /= 0) call test_suite_exit(suite)
     end subroutine setup_fixture
@@ -80,7 +80,7 @@ contains
         do while (len(directory) < 530)
             directory = directory//'/'//repeat('d', 48)
         end do
-        ierr = fx_test_mkdir_p(directory)
+        ierr = fortsched_test_mkdir_p(directory)
         call test_assert_equal_int(suite, 0, ierr, 'create long Unicode hash path')
         path = directory//'/binary'
         payload = 'f'//achar(0)//'o'//char(255)//achar(13)//achar(10)
@@ -205,7 +205,7 @@ contains
         call test_assert(suite, len_trim(digest) == 0, 'missing file yields no digest')
 
         ! GNU sha256sum of 16 MiB + 1 NUL bytes fixes the expected digest
-        ! independently of both fx hash implementations and their dispatch.
+        ! independently of both fortsched hash implementations and their dispatch.
         allocate(character(len=16 * 1024 * 1024 + 1) :: payload)
         do byte_index = 1, len(payload)
             payload(byte_index:byte_index) = achar(0)

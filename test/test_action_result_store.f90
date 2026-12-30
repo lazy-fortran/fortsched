@@ -4,21 +4,21 @@ program test_action_result_store
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_assert_equal_str, test_suite_summary, &
         test_suite_exit
-    use fx_proc, only: proc_pid, proc_exec_silent
-    use fx_test_time, only: set_mtime, unix_time
-    use fx_test_fs, only: fx_test_mkdir_p, fx_test_remove_tree, fx_test_chmod, &
-        fx_test_temp_root
-    use fx_test_process, only: test_process_is_executable
-    use fx_test_process, only: test_process_wait_once, test_process_signal, &
+    use fortsched_proc, only: proc_pid, proc_exec_silent
+    use fortsched_test_time, only: set_mtime, unix_time
+    use fortsched_test_fs, only: fortsched_test_mkdir_p, fortsched_test_remove_tree, fortsched_test_chmod, &
+        fortsched_test_temp_root
+    use fortsched_test_process, only: test_process_is_executable
+    use fortsched_test_process, only: test_process_wait_once, test_process_signal, &
         test_process_sleep_ms
     use action_publication_oracle, only: publication_probe_t, &
         publication_probe_lock, publication_probe_observe, publication_probe_conflict, &
         publication_probe_unlock
-    use fx_immutable_store, only: immutable_tree_entry_t, immutable_store_blob_path
-    use fx_immutable_tree, only: immutable_store_verify_tree
-    use fx_immutable_constants, only: IMMUTABLE_OK
-    use fx_action_files, only: record_write
-    use fx_action_result_store, only: action_result_store_t, &
+    use fortsched_immutable_store, only: immutable_tree_entry_t, immutable_store_blob_path
+    use fortsched_immutable_tree, only: immutable_store_verify_tree
+    use fortsched_immutable_constants, only: IMMUTABLE_OK
+    use fortsched_action_files, only: record_write
+    use fortsched_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_publish_files, &
         action_result_lookup, action_result_conflicts, &
         action_result_retire, action_result_retire_key, action_result_read_t, &
@@ -65,14 +65,14 @@ program test_action_result_store
     type(immutable_tree_entry_t) :: race_entry_a(1), race_entry_b(1)
     character(len=64) :: race_result_a, race_result_b
 
-    call test_suite_init(suite, 'fx_action_result_store')
+    call test_suite_init(suite, 'fortsched_action_result_store')
     scratch = c_null_char
-    ierr = fx_test_temp_root(scratch, 512)
+    ierr = fortsched_test_temp_root(scratch, 512)
     call test_assert_equal_int(suite, 0, ierr, 'physical test root resolves')
     end_path = index(scratch, c_null_char)
     if (end_path <= 1) stop 20
     write (root, '(a,i0)') scratch(1:end_path - 1)//'/fx-action43-', proc_pid()
-    ierr = fx_test_mkdir_p(trim(root))
+    ierr = fortsched_test_mkdir_p(trim(root))
     call test_assert_equal_int(suite, 0, ierr, 'test root directory is created')
     call action_result_store_init(store, trim(root)//'/store/v2', ierr)
     call test_assert_equal_int(suite, 0, ierr, 'versioned action store initializes')
@@ -88,7 +88,7 @@ program test_action_result_store
     call test_crash_boundaries()
     call test_retirement_boundary()
 
-    ierr = fx_test_remove_tree(trim(root))
+    ierr = fortsched_test_remove_tree(trim(root))
     call test_assert_equal_int(suite, 0, ierr, 'test root directory is removed')
     call test_suite_summary(suite)
     call test_suite_exit(suite)
@@ -634,8 +634,8 @@ contains
         call test_assert_equal_int(suite, 0, command_status, &
             'producer creates a native executable output')
         call write_text(trim(c_source), &
-            'integer function fx_demo()'//achar(10)// &
-            'fx_demo = 43'//achar(10)//'end function'//achar(10))
+            'integer function fortsched_demo()'//achar(10)// &
+            'fortsched_demo = 43'//achar(10)//'end function'//achar(10))
         sources(2) = trim(root)//'/libdemo.a'
         sources(3) = trim(root)//'/libdemo.so'
         call run_native(command_status, 'gfortran', '-fPIC', '-c', trim(c_source), &
@@ -699,8 +699,8 @@ contains
         consumer_source = trim(root)//'/consumer.f90'
         call write_text(trim(consumer_source), &
             'program consumer'//achar(10)// &
-            'integer, external :: fx_demo'//achar(10)// &
-            'if (fx_demo() /= 43) stop 1'//achar(10)//'end program'//achar(10))
+            'integer, external :: fortsched_demo'//achar(10)// &
+            'if (fortsched_demo() /= 43) stop 1'//achar(10)//'end program'//achar(10))
         call run_native(command_status, 'gfortran', trim(consumer_source), &
             trim(destinations(archive_index)), '-o', trim(root)//'/use-archive')
         if (command_status == 0) call run_native(command_status, &
@@ -787,7 +787,7 @@ contains
         call test_assert_equal_int(suite, ACTION_RESULT_OK, ierr, &
             'complete companion publishes before removal')
         result_path = immutable_store_blob_path(store%objects, missing_blob)
-        ierr = fx_test_remove_tree(result_path)
+        ierr = fortsched_test_remove_tree(result_path)
         call test_assert_equal_int(suite, 0, ierr, 'companion file is removed')
         call action_result_lookup(store, 'removed-companion', ignored, &
             result_id, ierr)
@@ -810,7 +810,7 @@ contains
             'shared output publishes before corruption test')
         result_path = immutable_store_blob_path(store%objects, &
             corrupt_files(1)%object_id)
-        ierr = fx_test_chmod(result_path, 420)
+        ierr = fortsched_test_chmod(result_path, 420)
         call test_assert_equal_int(suite, 0, ierr, 'companion is writable for corruption')
         open (newunit=unit, file=result_path, status='replace', &
             access='stream', form='unformatted')

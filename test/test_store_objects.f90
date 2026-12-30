@@ -8,19 +8,19 @@ program test_store_objects
         folder_list, folder_remove_tree, link_create
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_suite_summary, test_suite_exit
-    use fx_immutable_batch, only: immutable_batch_t, immutable_batch_begin, &
+    use fortsched_immutable_batch, only: immutable_batch_t, immutable_batch_begin, &
         immutable_batch_end, immutable_batch_put_file
-    use fx_immutable_manifest, only: immutable_manifest_serialize
-    use fx_immutable_store, only: immutable_store_t, immutable_store_blob_path, &
+    use fortsched_immutable_manifest, only: immutable_manifest_serialize
+    use fortsched_immutable_store, only: immutable_store_t, immutable_store_blob_path, &
         immutable_store_init, immutable_store_materialize_blob, immutable_store_put_blob, &
         immutable_store_tree_path, immutable_store_verify_blob, immutable_tree_entry_t, &
         IMMUTABLE_BLOB, IMMUTABLE_CORRUPT, IMMUTABLE_INVALID, IMMUTABLE_MATERIALIZE_CLONE, &
         IMMUTABLE_MATERIALIZE_COPY, IMMUTABLE_MISSING, IMMUTABLE_OK, IMMUTABLE_UNSUPPORTED
-    use fx_immutable_tree, only: immutable_store_materialize_tree, immutable_store_put_tree, &
+    use fortsched_immutable_tree, only: immutable_store_materialize_tree, immutable_store_put_tree, &
         immutable_store_verify_tree
-    use fx_proc, only: proc_pid
-    use fx_test_fs, only: fx_test_temp_root
-    use fx_test_process, only: test_fsync_calls
+    use fortsched_proc, only: proc_pid
+    use fortsched_test_fs, only: fortsched_test_temp_root
+    use fortsched_test_process, only: test_fsync_calls
     implicit none
 
     integer, parameter :: READ_ONLY = int(o'444')
@@ -35,7 +35,7 @@ program test_store_objects
 
     call test_suite_init(suite, 'store_objects')
     scratch = c_null_char
-    if (fx_test_temp_root(scratch, len(scratch)) /= 0) stop 20
+    if (fortsched_test_temp_root(scratch, len(scratch)) /= 0) stop 20
     write (number, '(i0)') proc_pid()
     root = scratch(:index(scratch, c_null_char) - 1)//'/fx-objects-'//trim(number)
     source = root//'/source'

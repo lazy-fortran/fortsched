@@ -3,7 +3,7 @@ program test_diag
         test_suite_summary, test_suite_exit, &
         test_assert, test_assert_equal_str, &
         test_assert_equal_int
-    use fx_diag, only: diag_t, diag_new, diag_to_string, diag_to_json, &
+    use fortsched_diag, only: diag_t, diag_new, diag_to_string, diag_to_json, &
         diags_to_json, diag_strip_prefix, &
         DIAG_ERROR, DIAG_WARNING, DIAG_INFO, DIAG_HINT
     use fortstd_json_build, only: json_builder_t, json_new, json_to_string
@@ -11,7 +11,7 @@ program test_diag
 
     type(test_suite_t) :: suite
 
-    call test_suite_init(suite, 'fx_diag')
+    call test_suite_init(suite, 'fortsched_diag')
     call test_diag_new(suite)
     call test_diag_to_string(suite)
     call test_diag_to_json(suite)

@@ -35,9 +35,9 @@ program test_store_evict_lease
         folder_create_temporary, folder_remove_tree
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, test_suite_summary, &
         test_suite_exit
-    use fx_immutable_store, only: immutable_store_t, immutable_store_blob_path, &
+    use fortsched_immutable_store, only: immutable_store_t, immutable_store_blob_path, &
         immutable_store_init, immutable_store_put_blob, immutable_store_tree_path
-    use fx_store_evict, only: store_evict, evict_limits_t, evict_stats_t, EVICT_OK
+    use fortsched_store_evict, only: store_evict, evict_limits_t, evict_stats_t, EVICT_OK
     use late_lease, only: file, line, locks, new_tree
     implicit none
     type(test_suite_t) :: suite

@@ -3,11 +3,11 @@ program test_immutable_gc
     use fortstd_test, only: test_suite_t, test_suite_init, test_assert, &
         test_assert_equal_int, test_suite_summary, test_suite_exit
     use fortstd_hash, only: sha256_string
-    use fx_test_process, only: test_process_spawn, test_process_wait_once, &
+    use fortsched_test_process, only: test_process_spawn, test_process_wait_once, &
         test_process_signal, test_process_clock_ms, test_process_sleep_ms
-    use fx_proc, only: proc_pid
-    use fx_test_fs, only: fx_test_remove_tree
-    use fx_immutable_store, only: immutable_store_t, immutable_lease_t, &
+    use fortsched_proc, only: proc_pid
+    use fortsched_test_fs, only: fortsched_test_remove_tree
+    use fortsched_immutable_store, only: immutable_store_t, immutable_lease_t, &
         immutable_tree_entry_t, IMMUTABLE_OK, &
         IMMUTABLE_BLOB, immutable_store_init, immutable_store_put_blob, &
         immutable_store_blob_path, immutable_store_tree_path, &
@@ -15,11 +15,11 @@ program test_immutable_gc
         immutable_store_publication_lease_acquire, &
         immutable_store_read_lease_acquire, immutable_store_lease_release, &
         immutable_store_publication_commit
-    use fx_immutable_tree, only: immutable_store_put_tree
-    use fx_action_result_store, only: action_result_store_t, &
+    use fortsched_immutable_tree, only: immutable_store_put_tree
+    use fortsched_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_publish, &
         action_result_action_key, ACTION_RESULT_OK, ACTION_RESULT_CONFLICT
-    use fx_store_evict, only: store_evict, evict_limits_t, evict_stats_t, EVICT_OK
+    use fortsched_store_evict, only: store_evict, evict_limits_t, evict_stats_t, EVICT_OK
     implicit none
 
     type(test_suite_t) :: suite
@@ -45,8 +45,8 @@ program test_immutable_gc
         call crashed_publisher()
         stop 0
     end if
-    call test_suite_init(suite, 'fx_immutable_gc')
-    write(root, '(A,I0)') '/var/tmp/fx_gc_', proc_pid()
+    call test_suite_init(suite, 'fortsched_immutable_gc')
+    write(root, '(A,I0)') '/var/tmp/fortsched_gc_', proc_pid()
     call immutable_store_init(store, trim(root), ierr)
     call test_assert_equal_int(suite, IMMUTABLE_OK, ierr, 'store initializes')
     call action_result_store_init(actions, trim(root), ierr)
@@ -196,7 +196,7 @@ program test_immutable_gc
 
     call test_crashed_publisher()
 
-    ierr = fx_test_remove_tree(trim(root))
+    ierr = fortsched_test_remove_tree(trim(root))
     call test_assert_equal_int(suite, 0, ierr, 'fixture tree removed')
     call test_suite_summary(suite)
     call test_suite_exit(suite)
