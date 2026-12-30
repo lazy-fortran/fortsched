@@ -2,7 +2,7 @@
 
 A scheduler hands out tasks over HTTP. A worker runs them and returns the results. This is version 1 of
 the bytes they exchange. `fortsched_task` reads and writes them, `fortsched_scheduler` and `fortsched_task_server` are the scheduler, `fortsched_worker` is the worker for Linux. The other one is part of
-[FortOS](https://github.com/lazy-fortran/fortos/blob/main/design/WORKER.md).
+FortOS.
 
 ## Use
 
