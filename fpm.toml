@@ -13,7 +13,7 @@ library = true
 
 [dependencies]
 fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "5815657090b5c03c7c0ae5805435f6c8dba92eb2" }
-fortmcp = { git = "https://github.com/lazy-fortran/fortmcp.git", rev = "0c1a132e39704819c8f91a32dad995b4412cda87" }
+fortmcp = { git = "https://github.com/lazy-fortran/fortmcp.git", rev = "8e8870720561769cd65b669f3ce48d96c692c5e6" }
 fortweb = { git = "https://github.com/lazy-fortran/fortweb.git", rev = "d9f3d2d5fdd4c3a39fdb1c5f9aa692be1016a12d" }
 
 [dev-dependencies]
